@@ -31,8 +31,8 @@
  *   wi add-link <wi> <target> [--type related|parent|child|…] [--yes]  Link two work items (dry-run unless --yes)
  *   wi relink   <wi> <target> --to <type> [--type <current>] [--yes]  Turn one link into another type (dry-run unless --yes)
  *   wi unlink   <wi> <target> [--type <current>] [--yes]  Remove one link between two work items (dry-run unless --yes)
- *   wi create-task <parent-url> <title> [--estimate <h>] [--desc <t>] [--assignee <email>] [--yes]  One Task (previews unless --yes)
- *   wi create-tasks <parent-url> --plan <file.json> [--assignee <email>] [--yes]  Tasks of a plan file (previews unless --yes)
+ *   wi create-task <parent-url> <title> [--estimate <h>] [--desc <t>] [--assignee <email>] [--field <Ref>=<v>]... [--yes]  One Task (previews unless --yes)
+ *   wi create-tasks <parent-url> --plan <file.json> [--assignee <email>] [--field <Ref>=<v>]... [--yes]  Tasks of a plan file (previews unless --yes)
  *   wi attachments <wi-url>        List attachments
  *   wi attach   <wi-url> <file>    Attach a local file (previews unless --yes)
  *   wi detach   <wi-url> <n|name>  Remove an attachment's link (previews unless --yes)
@@ -119,6 +119,10 @@ function demangleMsysArg(value, what) {
   );
 }
 
+// Flags that may be given more than once. Repeated, they become an array; given once they stay a
+// plain value, so every command that reads them as one value keeps working (and refuses the array).
+const REPEATABLE_FLAGS = new Set(['field']);
+
 function parseArgs(argv) {
   const args = [];
   const flags = {};
@@ -126,7 +130,8 @@ function parseArgs(argv) {
     if (argv[i].startsWith('--')) {
       const key = argv[i].slice(2);
       const val = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : true;
-      flags[key] = val;
+      if (REPEATABLE_FLAGS.has(key) && key in flags) flags[key] = [].concat(flags[key], val);
+      else flags[key] = val;
     } else {
       args.push(argv[i]);
     }
@@ -163,7 +168,7 @@ const KNOWN_FLAGS = new Set([
   'against', 'batch', 'verify', 'no-strict-flags',
   'strategy', 'delete-source-branch', 'transition-work-items', 'message-file', 'bypass', 'auto',
   'allow-same-level', 'to', 'content-type', 'mention',
-  'wait', 'timeout', 'append',
+  'wait', 'timeout', 'append', 'body-field',
 ]);
 
 /**
@@ -2078,6 +2083,7 @@ function inlineCommentImages(content, bodyFilePath) {
 }
 
 async function cmdWiComment(rawUrl, text, flags, config) {
+  if (Array.isArray(flags.field)) die('wi comment takes one --field <ref> (the field the body goes into); it was given more than once.');
   if (text && text !== true) {
     die('Inline text is not supported for work item comments. Write the body to an HTML file and use --body-file <path>.');
   }
@@ -2383,15 +2389,22 @@ async function cmdWiCreate(flags, config) {
 
   const fields = { 'System.Title': title };
 
+  // --body-field: where the body goes. System.Description by default; a Bug in some processes
+  // keeps it in Microsoft.VSTS.TCM.ReproSteps instead.
+  if (flags['body-field'] === true) die('--body-field needs a field reference name, e.g. --body-field Microsoft.VSTS.TCM.ReproSteps');
+  const bodyField = flagValue(flags['body-field']) || 'System.Description';
+  if (!wi.isFieldRef(bodyField)) die(`--body-field "${bodyField}" is not a field reference name (e.g. Microsoft.VSTS.TCM.ReproSteps).`);
+  if (flags['body-field'] && !flags['body-file'] && !flagValue(flags.desc)) die('--body-field says where the body goes: pass the body with --body-file <path> (or --desc).');
+
   if (flags['body-file']) {
     let body;
     try { body = require('fs').readFileSync(flags['body-file'], 'utf8'); }
     catch (e) { die(`Could not read --body-file "${flags['body-file']}": ${e.message}`); }
     // Same contract as set-field: the form renders HTML only, so markdown must be
     // converted rather than pasted in raw.
-    fields['System.Description'] = flags['from-markdown'] ? wi.markdownToFieldHtml(body) : body;
+    fields[bodyField] = flags['from-markdown'] ? wi.markdownToFieldHtml(body) : body;
   } else if (flags.desc && flags.desc !== true) {
-    fields['System.Description'] = flags.desc;
+    fields[bodyField] = flags.desc;
   }
 
   if (flags.area && flags.area !== true) fields['System.AreaPath'] = flags.area;
@@ -2402,12 +2415,20 @@ async function cmdWiCreate(flags, config) {
   const parentId = (flags.parent && flags.parent !== true) ? String(flags.parent).match(/\d+/)?.[0] : null;
   const org = (flags.org && flags.org !== true) ? flags.org : config.org;
 
-  // Same order as set-field: the render guard runs before the dry-run print, so a preview
-  // is a preview of a create that would actually succeed — not one the lib then refuses.
-  for (const [ref, value] of Object.entries(fields)) wi.assertRenderableFieldValue(ref, value, { force: !!flags.force });
+  // --field <Ref>=<value>, repeatable: any other field the type requires (custom fields included).
+  const extra = extraFieldsFromFlags(flags, fields);
+
+  // Same order as set-field: the render and personal-data guards run before the dry-run print, so
+  // a preview is a preview of a create that would actually succeed — not one the lib then refuses.
+  Object.assign(fields, extra);
+  assertCreateContent(fields, flags);
   // The hierarchy guard too: a Bug under a Product Backlog Item is created without error and
   // then hides both from the backlog, so it is refused here, preview included.
   const parentInfo = parentId ? await guardParentLink({ config, org, parentId, childType: type, childProject: project, flags }) : null;
+  // Picklist values (reads only; --no-validate skips), then Azure's own rule engine on the whole
+  // patch with validateOnly (creates nothing; --no-preflight skips).
+  const notes = await checkPicklists({ config, org, project, type, fields, refs: Object.keys(extra), flags });
+  await preflightCreate({ config, org, project, type, fields, parentId, flags });
 
   if (!flags.yes) {
     console.log('DRY RUN — nothing was created. Re-run with --yes to create.\n');
@@ -2421,15 +2442,149 @@ async function cmdWiCreate(flags, config) {
       console.log(`  ${k.padEnd(11)}: ${String(shown).replace(/\n/g, ' ')}`);
     }
     if (parentId) console.log(`  parent     : #${parentId}${parentInfo && parentInfo.type ? ` (${parentInfo.type})` : ''}`);
+    for (const n of notes) console.log(`  note       : ${n}`);
     return;
   }
 
-  const result = await wi.createWorkItem({
-    config, org, project, type, fields, parentId, force: !!flags.force,
-  });
+  let result;
+  try {
+    result = await wi.createWorkItem({
+      config, org, project, type, fields, parentId, force: !!flags.force,
+    });
+  } catch (e) {
+    await explainCreateRejection({ config, org, project, type, error: e, fields });
+  }
   const base = (config.baseUrl || 'https://dev.azure.com').replace(/\/$/, '');
   console.log(`Created ${type} #${result.id}: ${title}`);
   console.log(`${base}/${org}/${encodeURIComponent(project)}/_workitems/edit/${result.id}`);
+}
+
+// Fields whose value is a person (an e-mail is the expected value, not personal data leaking
+// into a document), so the personal-data check skips them.
+const IDENTITY_FIELDS = new Set(['System.AssignedTo', 'System.CreatedBy', 'System.ChangedBy',
+  'Microsoft.VSTS.Common.ActivatedBy', 'Microsoft.VSTS.Common.ResolvedBy', 'Microsoft.VSTS.Common.ClosedBy',
+  'Microsoft.VSTS.Common.ReviewedBy'].map((r) => r.toLowerCase()));
+
+/**
+ * The `--field <Ref>=<value>` list of a create command, parsed. Exits listing every problem; a
+ * field the command already sets through its own flag (--title, --area, the body…) is refused
+ * here, so the two never silently disagree.
+ */
+function extraFieldsFromFlags(flags, builtFields) {
+  if (flags.field == null) return {};
+  const { fields, errors } = wi.parseFieldAssignments(flags.field);
+  const own = new Map(Object.keys(builtFields).map((k) => [k.toLowerCase(), k]));
+  for (const ref of Object.keys(fields)) {
+    if (own.has(ref.toLowerCase())) errors.push(`--field ${ref}: already set by its own flag (--title, --body-file/--body-field, --desc, --area, --iteration, --assignee, --activity); pass it once`);
+  }
+  if (errors.length) die(`Nothing was created:\n${errors.map((m) => `  ✗ ${m}`).join('\n')}`);
+  return fields;
+}
+
+/**
+ * Render guard and personal-data check over every field of a create (title, body, --field
+ * values). Only kinds and counts are printed, never the matched text. --force overrides the
+ * personal-data check once you have checked it is test data, same as `wi set-field`.
+ */
+function assertCreateContent(fields, flags) {
+  for (const [ref, value] of Object.entries(fields)) wi.assertRenderableFieldValue(ref, value, { force: !!flags.force });
+  const hits = [];
+  for (const [ref, value] of Object.entries(fields)) {
+    if (IDENTITY_FIELDS.has(ref.toLowerCase()) || typeof value !== 'string') continue;
+    for (const h of verify.findPersonalData(value)) hits.push({ ref, ...h });
+  }
+  if (!hits.length) return;
+  console.error('content check:');
+  for (const h of hits) console.error(`  ✗ ${h.ref}: ${h.count} × ${h.name} — real personal data does not go into a work item; describe by criterion or count, or use test data.`);
+  if (!flags.force) die('Nothing was created. Fix the text, or re-run with --force once you have checked it is test data.');
+}
+
+/** Definitions (display name, picklist) of some fields of a type; a field it cannot read is left out. */
+async function describeFields({ config, org, project, type, refs }) {
+  const out = [];
+  for (const ref of refs) {
+    try {
+      const def = await wi.getFieldDefinition({ config, org, project, type, field: ref });
+      out.push({ ref, name: def.name || ref, allowed: def.allowedValues || [] });
+    } catch { /* not a field of this type, or no metadata */ }
+  }
+  return out;
+}
+
+/**
+ * Picklist check for the `--field` values: a value outside the field's allowed values is
+ * refused before anything is written, listing what it accepts; a case-only difference is
+ * corrected to the list's spelling (returned as notes for the preview). A field the type does
+ * not have is refused too. --no-validate skips these reads.
+ */
+async function checkPicklists({ config, org, project, type, fields, refs, flags }) {
+  if (!refs.length || flags['no-validate']) return [];
+  const notes = [];
+  const errors = [];
+  for (const ref of refs) {
+    let def;
+    try {
+      def = await wi.getFieldDefinition({ config, org, project, type, field: ref });
+    } catch (e) {
+      const code = e && e.statusCode;
+      if (code === 404 || code === 400) { errors.push(`${ref}: not a field of "${type}" in ${project}`); continue; }
+      die(`Could not read the definition of ${ref} to check its value (${String(e.message || e).split('\n')[0]}). Nothing was created; --no-validate skips this check.`);
+    }
+    const m = wi.matchAllowedValue(fields[ref], def.allowedValues || []);
+    if (!m.ok) {
+      errors.push(`${def.name || ref} (${ref}): "${fields[ref]}" is not an allowed value\n      accepts: ${def.allowedValues.map((v) => `"${v}"`).join(', ')}`);
+    } else if (m.normalized) {
+      notes.push(`${ref}: "${fields[ref]}" → "${m.value}" (spelling of the allowed value)`);
+      fields[ref] = m.value;
+    }
+  }
+  if (errors.length) die(`Nothing was created:\n${errors.map((m) => `  ✗ ${m}`).join('\n')}`);
+  return notes;
+}
+
+/**
+ * Azure's rule engine on the exact patch, with validateOnly=true: nothing is created. A rule
+ * rejection (a required field missing, a value refused) stops here with the fields named; a
+ * transport failure only warns, because the preview is still worth showing.
+ */
+async function preflightCreate({ config, org, project, type, fields, parentId, flags }) {
+  if (flags['no-preflight']) return;
+  try {
+    await wi.createWorkItem({ config, org, project, type, fields, parentId, force: !!flags.force, validateOnly: true });
+  } catch (e) {
+    const code = e && e.statusCode;
+    if (code && code >= 400 && code < 500) await explainCreateRejection({ config, org, project, type, error: e, fields });
+    console.error(`warning: Azure's rule check did not run (${String(e.message || e).split('\n')[0]}); the create may still be refused.`);
+  }
+}
+
+/**
+ * Turn a refused create into the flags that fix it, then exit 1. Every field Azure named is
+ * listed — missing ones first — with its accepted values when it has a picklist. Falls back to
+ * the raw error when nothing is recognisable: an unexplained error beats a wrong explanation.
+ */
+async function explainCreateRejection({ config, org, project, type, error, fields }) {
+  const msg = String(error && error.message ? error.message : error);
+  const details = wi.parseRuleValidationDetails(msg);
+  if (!details.length) die(`Azure refused the ${type} — nothing was created.\n${msg}`);
+  const defs = new Map((await describeFields({ config, org, project, type, refs: details.map((d) => d.ref) })).map((d) => [d.ref, d]));
+  const sent = new Set(Object.keys(fields || {}).map((k) => k.toLowerCase()));
+  const missing = details.filter((d) => wi.ruleErrorIsMissing(d) || !sent.has(d.ref.toLowerCase()));
+  const refused = details.filter((d) => !missing.includes(d));
+  console.error(`Azure refuses this ${type} — nothing was created.\n`);
+  const show = (d, what) => {
+    const def = defs.get(d.ref);
+    console.error(`  ${what}: ${def ? `${def.name} (${d.ref})` : d.ref}`);
+    if (def && def.allowed.length) {
+      console.error(`    accepts: ${def.allowed.map((v) => `"${v}"`).join(', ')}`);
+      console.error(`    add: --field ${d.ref}="<one of the values above>"`);
+    } else {
+      console.error(`    add: --field ${d.ref}="<value>"   (long text: --body-file <md> --from-markdown --body-field ${d.ref})`);
+    }
+  };
+  for (const d of missing) show(d, 'missing');
+  for (const d of refused) show(d, 'value refused');
+  die(`${missing.length} field(s) missing, ${refused.length} refused — re-run with the flags above.`);
 }
 
 const flagValue = v => (v != null && v !== true ? v : undefined);
@@ -2458,7 +2613,7 @@ async function guardParentLink({ config, org, parentId, parent, childType, child
   }
 }
 
-function printTaskPreview(parentId, list, project) {
+function printTaskPreview(parentId, list, project, extra = {}, notes = []) {
   for (const { title, fields } of list) {
     const est = fields['Microsoft.VSTS.Scheduling.OriginalEstimate'];
     const who = fields['System.AssignedTo'] || '(nobody)';
@@ -2466,6 +2621,8 @@ function printTaskPreview(parentId, list, project) {
   }
   console.log(`  parent     : #${parentId}`);
   if (project) console.log(`  project    : ${project}`);
+  for (const [k, v] of Object.entries(extra)) console.log(`  ${k.padEnd(11)}: ${String(v).replace(/\n/g, ' ')}${list.length > 1 ? '  (every task)' : ''}`);
+  for (const n of notes) console.log(`  note       : ${n}`);
 }
 
 /**
@@ -2487,14 +2644,19 @@ async function cmdWiCreateTask(rawParentUrl, title, flags, config) {
       activity: flagValue(flags.activity), assignee: flagValue(flags.assignee),
     }, parentWi.fields || {});
   } catch (e) { die(e.message); }
+  const extra = extraFieldsFromFlags(flags, fields);
+  Object.assign(fields, extra);
+  assertCreateContent(fields, flags);
   // A Task under a Task-level item (Bug Task, another Task) is a same-level hierarchy.
   await guardParentLink({
     config, org: parent.org, parent: taskParent(parent.id, parentWi, project), childType: 'Task', childProject: project, flags,
   });
+  const notes = await checkPicklists({ config, org: parent.org, project, type: 'Task', fields: extra, refs: Object.keys(extra), flags });
+  Object.assign(fields, extra); // picklist spelling corrected in `extra`
 
   if (!flags.yes) {
     console.log('DRY RUN — nothing was created. Re-run with --yes to create.\n');
-    printTaskPreview(parent.id, [{ title: fields['System.Title'], fields }], project);
+    printTaskPreview(parent.id, [{ title: fields['System.Title'], fields }], project, extra, notes);
     return;
   }
 
@@ -2536,14 +2698,20 @@ async function cmdWiCreateTasks(rawParentUrl, flags, config) {
       }, pf),
     }));
   } catch (e) { die(e.message); }
+  // --field applies to every Task of the plan; it may not repeat a field a Task already sets.
+  const builtKeys = Object.fromEntries(resolved.flatMap((t) => Object.keys(t.fields)).map((k) => [k, true]));
+  const extra = extraFieldsFromFlags(flags, builtKeys);
+  for (const t of resolved) { Object.assign(t.fields, extra); assertCreateContent(t.fields, flags); }
   await guardParentLink({
     config, org: parent.org, parent: taskParent(parent.id, parentWi, project), childType: 'Task', childProject: project, flags,
   });
+  const notes = await checkPicklists({ config, org: parent.org, project, type: 'Task', fields: extra, refs: Object.keys(extra), flags });
+  for (const t of resolved) Object.assign(t.fields, extra); // picklist spelling corrected in `extra`
 
   console.log(`${resolved.length} task(s), ${tasks.totalHours(list)}h, under #${parent.id} — ${pf['System.Title'] || ''}`);
   if (!flags.yes) {
     console.log('DRY RUN — nothing was created. Re-run with --yes to create.\n');
-    printTaskPreview(parent.id, resolved, project);
+    printTaskPreview(parent.id, resolved, project, extra, notes);
     return;
   }
 
@@ -3148,6 +3316,7 @@ function readIdList(raw) {
 }
 
 async function cmdWiUpdates(rawUrl, flags, config) {
+  if (Array.isArray(flags.field)) die('wi updates takes one --field <ref>; it was given more than once.');
   const field = (flags.field && flags.field !== true) ? flags.field : 'System.State';
   const now = new Date();
   const bulkIds = readIdList(flags.ids);
@@ -3528,10 +3697,13 @@ Usage:
                                  # remove one link between two work items; --type picks it when there are several; dry-run unless --yes
   azure-connector wi create      --project <p> --type "<Work Item Type>" --title "<t>" [--body-file <path>] [--from-markdown] [--activity <name>]
                                  [--area "<path>"] [--iteration "<path>"] [--assignee <email>] [--parent <id>] [--yes]
+                                 [--body-field <Ref>] [--field <Ref>=<value>]... [--no-validate] [--no-preflight]
                                  # creates ANY type (Product Backlog Item, Bug, Feature…); dry-run unless --yes
+                                 # --field (repeatable) sets any other field, picklist values checked; --body-field picks the field of --body-file
+                                 # the preview runs Azure's rules with validateOnly (creates nothing) and names any required field missing
                                  # --parent on the same backlog level (Bug under a PBI…) is refused: --allow-same-level, --team <t>; same on create-task(s)
-  azure-connector wi create-task <parent-url> "<title>" [--estimate <hours>] [--desc "<text>"] [--assignee <email>] [--activity <name>] [--yes]   # previews unless --yes
-  azure-connector wi create-tasks <parent-url> --plan <file.json> [--assignee <email>] [--activity <name>] [--yes]   # every Task of the plan; previews unless --yes
+  azure-connector wi create-task <parent-url> "<title>" [--estimate <hours>] [--desc "<text>"] [--assignee <email>] [--activity <name>] [--field <Ref>=<v>]... [--yes]   # previews unless --yes
+  azure-connector wi create-tasks <parent-url> --plan <file.json> [--assignee <email>] [--activity <name>] [--field <Ref>=<v>]... [--yes]   # every Task of the plan; previews unless --yes
    azure-connector wi attachments <wi-url>
    azure-connector wi attach      <wi-url> <file> [--name <n>] [--comment "<text>"] [--allow-duplicate] [--yes] [--json]
                                    # upload a local file and link it; DRY RUN unless --yes. --name renames it on the item; a name already on the item is refused (Azure would keep both)

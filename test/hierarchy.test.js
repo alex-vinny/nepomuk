@@ -171,6 +171,8 @@ function fakeAzure({ bugsBehavior = 'asRequirements' } = {}) {
         return json(res, 200, view(m[1]));
       }
       if (req.method === 'POST' && (m = /^\/acme\/P\/_apis\/wit\/workitems\/\$(.+)$/i.exec(url))) {
+        // validateOnly runs the rules and creates nothing, like the real Azure: not a write.
+        if (/[?&]validateOnly=true/.test(req.url)) return json(res, 200, { id: 0, fields: {} });
         state.writes.push({ method: 'POST', type: decodeURIComponent(m[1]), contentType: req.headers['content-type'], ops: JSON.parse(raw || '[]') });
         return json(res, 200, { id: 99 });
       }

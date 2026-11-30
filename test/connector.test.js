@@ -1178,7 +1178,7 @@ function runCli(args) {
   const env = {
     ...process.env,
     AZURE_CONFIG_FILE: path.join(dir, 'none.json'),
-    AZURE_PAT: 'dummy', AZURE_ORG: 'acme', AZURE_BASE_URL: 'http://127.0.0.1:9',
+    AZURE_PAT: 'dummy', AZURE_ORG: 'acme', AZURE_BASE_URL: 'http://127.0.0.1:9', AZURE_MAX_RETRIES: '0',
   };
   const res = spawnSync(process.execPath, [path.join(__dirname, '..', 'index.js'), ...args(dir)], { env, encoding: 'utf8' });
   fs.rmSync(dir, { recursive: true, force: true });

@@ -224,8 +224,8 @@ effect the moment it is invoked.**
 | `wi link-pr` | **yes** | none |
 | `wi add-link` | **yes** | **requires `--yes`**; previews otherwise. Same-level hierarchy guard (§8.7) on `--type parent|child` |
 | `wi relink`, `wi unlink` | **yes** | **requires `--yes`**; previews otherwise. One PATCH pinned to the revision it was read at; `relink` to parent/child runs the hierarchy guard |
-| `wi create-task`, `wi create-tasks` | **yes** | **requires `--yes`**; previews otherwise (`create-tasks` validates the whole plan first). Hierarchy guard on the parent |
-| `wi create` | **yes** | **requires `--yes`**; previews otherwise, and the render guard runs on the preview too. Hierarchy guard on `--parent` |
+| `wi create-task`, `wi create-tasks` | **yes** | **requires `--yes`**; previews otherwise (`create-tasks` validates the whole plan first). Hierarchy guard on the parent; render, personal-data and picklist checks as `wi create` |
+| `wi create` | **yes** | **requires `--yes`**; previews otherwise. Before the preview: render guard and personal-data check on every field, picklist check of each `--field` (`--no-validate` skips), and Azure's rules on the exact patch with `validateOnly=true` (creates nothing; `--no-preflight` skips). Hierarchy guard on `--parent`. `--force` overrides the content checks |
 | `wi attach` | **yes** | **requires `--yes`**; previews otherwise |
 | `wi detach` | **yes** | **requires `--yes`**; previews otherwise, and the PATCH is pinned to the revision it was read at |
 | `wiki list|pages|get` | no | — |
@@ -414,6 +414,27 @@ already written.
   `bugsBehavior` is a team setting, so teams can disagree.
 - A type on no backlog level (Test Case, …) is never a conflict.
 
+### 8.8 `wi create` / `create-task(s)`: content, picklist and rules (on by default)
+
+Before the preview, in this order; each refusal exits **1** and nothing is written:
+
+1. **`--field` parsing.** Every malformed entry is listed (no `=`, not a reference name, empty
+   value, the same field twice in any case, a field that has its own flag).
+2. **Render guard and personal-data check** on every field — title, body, each `--field`. Only
+   the kind and count of personal-data-shaped text are printed, never the text. Person fields
+   (`System.AssignedTo`, `…ActivatedBy`…) are skipped. `--force` overrides.
+3. **Picklist check** of each `--field`: the type's field definition is read
+   (`$expand=allowedValues`); a value outside the list is refused with the list, a case-only
+   difference is stored in the list's spelling (a `note` line in the preview), a field the type
+   does not have is refused. `--no-validate` skips the reads.
+4. **Rules preflight** (`wi create` only): the exact patch is POSTed with `validateOnly=true`,
+   which creates nothing. A `TF401320` names every field from `customProperties.RuleValidationErrors`
+   (missing first), with accepted values and the `--field` that adds it. A transport error only
+   warns and the preview is still printed. `--no-preflight` skips it.
+
+`--field` is the only repeatable flag. Repeated, it becomes a list; `wi comment` and
+`wi updates`, which read one `--field <ref>`, refuse the list before any request.
+
 ---
 
 ## 9. Command reference
@@ -572,9 +593,9 @@ comment reading "Bob voted 10" is correctly ignored.
 | `wi set-state <url\|id> "<state>"` | `--no-preflight`, `--dry-run`, `--type` | See §8.6. **Writes.** |
 | `wi set-estimate <url\|id> <hours>` | — | Writes `OriginalEstimate` **and** `RemainingWork`. **Never touches `CompletedWork`**, despite the name. This is the *opening* move. `--dry-run` previews (honoured since 2026-10-30; before that it was accepted and ignored, and the estimate was written). **Writes.** |
 | `wi complete <url\|id> --hours <n>` | `--state "<state>"`, `--assignee <email>`, `--no-preflight`, `--dry-run` | The closing move: `CompletedWork = n`, `RemainingWork = 0`. A board that gates `Done` on `CompletedWork` rejects the transition until this runs. **The state changes only with `--state`**; without it the hours are recorded and the task stays where it was (stderr says so). With `--state`, the hours, `--assignee` and the state go in **one** PATCH, validated first like `set-state` (nothing written on a rejection; a rejection about an empty Assigned To names `--assignee`). Pass `--hours 0` when the task closed without delivery — the record should not claim work that did not happen. **Writes.** |
-| `wi create --project <p> --type "<type>" --title "<t>"` | `--body-file` (+ `--from-markdown`), `--desc`, `--area`, `--iteration`, `--assignee <email>`, `--activity <name>`, `--parent <id>`, `--allow-same-level`, `--team <t>`, `--org`, `--force`, `--yes` | Creates a work item of **any** type (Product Backlog Item, Bug, Feature, …); the body goes to `System.Description`. Prints the resolved plan and exits unless `--yes`. The render guard runs on every field **before** the preview, so a preview never shows a create the lib would refuse. `--parent` links it as a child, after the hierarchy guard of §8.7 (preview included). **Writes only with `--yes`.** |
-| `wi create-task <parent-url\|id> "<title>"` | `--estimate <h>`, `--desc`, `--assignee <email>`, `--activity <name>`, `--allow-same-level`, `--team <t>` | Creates a `Task` as a child; a parent on the Task level (another Task type) is refused by the hierarchy guard. **Inherits the parent's Area Path, Iteration Path and Assignee** unless overridden. `--activity` defaults to `Development` because some processes make Activity required, and a Task created without it fails with `TF401320`. **Previews unless `--yes`** (since 2026-10-27; it used to write with no dry-run). |
-| `wi create-tasks <parent-url|id> --plan <file.json>` | `--assignee <email>`, `--activity <name>`, `--yes` | Every Task of a plan file under one parent, in order. Plan = list of `{ title|titulo, hours|horas, desc, activity, assignee }`, or an object keyed by parent id (one file for a whole Feature). The whole plan is validated before the first create; stops at the first failure and lists what was already created. **Previews unless `--yes`.** |
+| `wi create --project <p> --type "<type>" --title "<t>"` | `--body-file` (+ `--from-markdown`), `--desc`, `--body-field <Ref>`, `--field <Ref>=<value>` (repeatable), `--area`, `--iteration`, `--assignee <email>`, `--activity <name>`, `--parent <id>`, `--allow-same-level`, `--team <t>`, `--org`, `--no-validate`, `--no-preflight`, `--force`, `--yes` | Creates a work item of **any** type (Product Backlog Item, Bug, Feature, …); the body goes to `System.Description`, or to `--body-field`. `--field` sets any other field (cut at the first `=`; a field with its own flag is refused). Prints the resolved plan — every field of the patch — and exits unless `--yes`. Before the preview, §8.8 runs: render and personal-data checks, picklist check, and Azure's rules with `validateOnly`; a required field missing exits **1** naming each field, its accepted values and the `--field` that adds it (same output when the create itself returns `TF401320`). `--parent` links it as a child, after the hierarchy guard of §8.7 (preview included). **Writes only with `--yes`.** |
+| `wi create-task <parent-url\|id> "<title>"` | `--estimate <h>`, `--desc`, `--assignee <email>`, `--activity <name>`, `--field <Ref>=<value>` (repeatable), `--allow-same-level`, `--team <t>` | Creates a `Task` as a child; a parent on the Task level (another Task type) is refused by the hierarchy guard. **Inherits the parent's Area Path, Iteration Path and Assignee** unless overridden. `--activity` defaults to `Development` because some processes make Activity required, and a Task created without it fails with `TF401320`. **Previews unless `--yes`** (since 2026-10-27; it used to write with no dry-run). |
+| `wi create-tasks <parent-url|id> --plan <file.json>` | `--assignee <email>`, `--activity <name>`, `--field <Ref>=<value>` (repeatable; every Task), `--yes` | Every Task of a plan file under one parent, in order. Plan = list of `{ title|titulo, hours|horas, desc, activity, assignee }`, or an object keyed by parent id (one file for a whole Feature). The whole plan is validated before the first create; stops at the first failure and lists what was already created. **Previews unless `--yes`.** |
 | `wi add-link <wi-url\|id> <target-url\|id>` | `--type related\|parent\|child\|predecessor\|successor\|duplicate\|duplicate-of`, `--comment "<t>"`, `--allow-same-level`, `--team <t>`, `--yes` | Adds a work item → work item link (default `related`). An identical link is reported and left alone; a second parent is refused; `parent`/`child` runs the hierarchy guard. **Previews unless `--yes`.** |
 | `wi relink <wi-url\|id> <target-url\|id> --to <type>` | `--type <current>`, `--comment "<t>"`, `--allow-same-level`, `--team <t>`, `--yes` | Turns **one** existing link to the target into another type (e.g. `parent` → `related`) in one PATCH: `test /rev` + `remove` + `add`, so an item edited since it was read changes nothing. `--type` picks the current link when there are several to that target (otherwise refused, listing them). Already of the new type: a no-op. A second parent and a same-level hierarchy are refused. **Previews unless `--yes`.** |
 | `wi unlink <wi-url\|id> <target-url\|id>` | `--type <current>`, `--yes` | Removes **one** link to the target, same pinned PATCH and `--type` rule as `relink`. Only work item links: PR, commit, attachment and hyperlink relations are never touched. **Previews unless `--yes`.** |
@@ -854,7 +875,7 @@ same numbers.
 npm test      # or: node --test
 ```
 
-348 tests, Node's built-in `node:test`. **No Azure, no PAT.** Every test is pure except
+383 tests, Node's built-in `node:test`. **No Azure, no PAT.** Every test is pure except
 two kinds. The transport, comment, `wi detach`, `pr attach`, `pr vote`, PR thread and hierarchy/relink tests drive the lib or the CLI
 against a throwaway `127.0.0.1` server on an ephemeral port — the only way to assert that a
 binary body leaves as bytes, that an error Azure returns *after* storing a comment is reported
@@ -865,6 +886,7 @@ config or reach a real org.
 | File | Covers |
 |---|---|
 | `test/connector.test.js` | `parseArgs`, `normalizeAzureRepoPath` and `demangleMsysArg` (MSYS de-mangling of `--file`, `raw` paths and `--page`), `parseUrl`, `buildThreadBody` anchors, both Markdown profiles (including nested lists), the render guard, comment image inlining and the 65,536-character cap, the stored-anyway check on `addComment`/`editComment`, `wi create` dry-run, `loadConfig` profile resolution, the `build` helpers, the `wi attach` guards (`attachmentUploadUrl`, `attachmentRelation`, `checkAttachment`), the `wi detach` selection and patch (`findAttachmentRelation`, `fieldsReferencingAttachment`, `detachOps`, and `detachAttachment` against a loopback server), and the binary/JSON body split in `request()`. |
+| `test/wi-create-field.test.js` | `wi create --field / --body-field` and `create-task --field`: the parser (repetition, `=` in the value, bad refs, duplicates), the picklist match, the structured `TF401320` parse from a fixture shaped like Azure's `RuleValidationException` (`test/fixtures/tf401320-create.json`, generic field names) and its scrape fallback, and the CLI end to end against a fake Azure: full preview with nothing written, a missing required field named in the preview, a value outside the picklist refused before the rules run, a field the type lacks, `--yes` writing one POST with the list spelling, the same explanation on a refused create, the personal-data check, and the single-`--field` commands refusing a list. |
 | `test/analytics.test.js` | The measurement helpers behind `wi updates`, `wi relations`, `sprints`, `pr timeline` and `repo`. |
 | `test/pr-attach.test.js` | `pr attach` and `--attach-images`: name cleaning, the reuse/refuse rule by SHA-1, url forms, error explanations, local-image detection (spaces, `<…>`, `%20`, titles, code left alone), `noRetryStatus` in `request()`, the recovered-after-error upload, and the CLI end to end against a fake Azure on an ephemeral port (preview, upload, re-run, clash, refused names, wrong project, no author e-mail, the 4000-char cap counted with urls). |
 | `test/guardrails.test.js` | Duplicate detection, head-movement detection, project-from-Area-path, the canonical link lines, and the field-write verifier including the 8192-byte truncation signature. |

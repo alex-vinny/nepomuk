@@ -1322,6 +1322,7 @@ for a same-level hierarchy that is already on the board: `wi relink <bug> <pbi> 
 node index.js wi create --project <p> --type "<Work Item Type>" --title "<t>" \
   [--body-file <path> [--from-markdown]] [--desc "<text>"] \
   [--area "<path>"] [--iteration "<path>"] [--assignee <email>] [--activity <name>] \
+  [--body-field <Ref>] [--field <Ref>=<value>]... [--no-validate] [--no-preflight] \
   [--parent <id> [--allow-same-level] [--team <t>]] [--yes]
 ```
 
@@ -1331,10 +1332,27 @@ Backlog Item, Bug, Feature or any other type the process defines, with the previ
 
 - **Previews unless `--yes`.** Without it the resolved plan (org, project, type, title and
   every field) is printed and nothing is created.
-- The body (`--body-file`, or `--desc` inline) goes to `System.Description`. With
-  `--from-markdown` it is converted with the `field` profile, nested lists included.
-- **The render guard runs before the preview.** A body with raw markdown is refused on the
-  dry run as well, so a preview is always a preview of a create that would succeed.
+- The body (`--body-file`, or `--desc` inline) goes to `System.Description`, or to the field
+  named by `--body-field <Ref>` (some processes keep a Bug's body in
+  `Microsoft.VSTS.TCM.ReproSteps`). With `--from-markdown` it is converted with the `field`
+  profile, nested lists included.
+- **`--field <Ref>=<value>`, repeatable,** sets any other field — the custom fields a process
+  makes required included. The value is cut at the first `=`, so it may contain `=`. A field
+  that has its own flag (`--title`, `--area`, the body…) is refused here so the two never
+  disagree.
+- **Picklist values are checked before anything is written.** For each `--field`, the field's
+  definition is read from the type: a value outside its allowed values is refused with the
+  list; a value that differs only in case is stored with the list's spelling (the preview says
+  so); a field the type does not have is refused. `--no-validate` skips these reads.
+- **The preview runs Azure's rules.** The exact patch is sent with `validateOnly=true`, which
+  creates nothing. A required field left out (`TF401320`) stops the preview with the fields
+  named, missing ones first, each with its accepted values and the `--field` that adds it. The
+  same explanation is printed if the create itself is refused (`--no-preflight` skips the
+  check; a transport error only warns).
+- **The render guard and the personal-data check run before the preview,** on every field
+  (title, body and each `--field`). Raw markdown is refused, and so is text shaped like a CPF,
+  phone or e-mail — only the kind and count are printed (`--force` once you checked it is test
+  data). Person fields (`System.AssignedTo`…) are not checked: an e-mail is their value.
 - `--parent <id>` links the new item as a child of `<id>`.
 
 ```bash
@@ -1344,13 +1362,28 @@ node index.js wi create --project Platform --type "Product Backlog Item" \
 # DRY RUN — nothing was created. Re-run with --yes to create.
 ```
 
+A Bug in a process with required custom fields, body in Repro Steps:
+
+```bash
+node index.js wi create --project Platform --type Bug --title "Report filter shows the generic error" \
+  --body-file ./bug.md --from-markdown --body-field Microsoft.VSTS.TCM.ReproSteps \
+  --field Custom.Customer="Acme" --field Custom.Severity=Normal --field Custom.Module=Reports
+# Azure refuses this Bug — nothing was created.
+#
+#   missing: Product (Custom.Product)
+#     accepts: "Platform", "App"
+#     add: --field Custom.Product="<one of the values above>"
+#
+# ERROR: 1 field(s) missing, 0 refused — re-run with the flags above.
+```
+
 ---
 
 #### Create a child Task
 
 ```bash
 node index.js wi create-task <parent-url> "<title>" \
-  [--estimate <hours>] [--desc "<text>"] [--assignee <email>] [--activity <name>] [--yes]
+  [--estimate <hours>] [--desc "<text>"] [--assignee <email>] [--activity <name>] [--field <Ref>=<value>]... [--yes]
 ```
 
 **Previews unless `--yes`** (since 2026-10-27 — it used to create on the spot, and an agent
@@ -1365,6 +1398,8 @@ which put the child in another project or failed with an Activity "not in the li
 values" from that project's process.
 
 - `--estimate <hours>` sets both `OriginalEstimate` and `RemainingWork` (hours).
+- `--field <Ref>=<value>` (repeatable; on `create-tasks` it applies to every Task) sets any
+  other field, with the same picklist check and content checks as `wi create`.
 - `--desc "<text>"` sets `System.Description`.
 - `--activity <name>` sets `Microsoft.VSTS.Common.Activity`. **Defaults to `Development`**
   because some processes have a rule that makes Activity required —
