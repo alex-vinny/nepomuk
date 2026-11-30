@@ -157,7 +157,7 @@ function parseArgs(argv) {
 // that read the error and correct themselves. `--no-strict-flags` is the escape
 // hatch for a genuinely unattended pipeline.
 const KNOWN_FLAGS = new Set([
-  'activity', 'all', 'all-fields', 'allow-duplicate', 'allow-empty', 'area', 'as-comment', 'assignee', 'attach-images',
+  'activity', 'all', 'all-fields', 'allow-duplicate', 'allow-empty', 'allow-hidden', 'area', 'as-comment', 'assignee', 'attach-images',
   'base-file', 'base-url', 'body-file', 'branch', 'comment', 'content', 'current', 'definition', 'depth',
   'desc', 'desc-file', 'draft', 'dry-run', 'entered', 'estimate', 'expect-head', 'field',
   'fields', 'file', 'filter', 'force', 'from-markdown', 'full', 'h', 'help', 'hours', 'ids', 'iteration', 'json', 'line',
@@ -1796,7 +1796,7 @@ async function cmdWiSearch(term, flags, config) {
 }
 
 async function cmdWiFields(rawUrl, flags, config) {
-  const p = needWorkItemUrlOrId(rawUrl, config, flags);
+  const p = await withWorkItemProject(needWorkItemUrlOrId(rawUrl, config, flags), config, flags);
   const data = await wi.getWorkItem({ config, ...p });
   const f = data.fields || {};
   const filter = (flags.filter && flags.filter !== true) ? String(flags.filter).toLowerCase() : null;
@@ -1815,7 +1815,7 @@ async function cmdWiFields(rawUrl, flags, config) {
 
 async function cmdWiField(rawUrl, field, config, flags) {
   if (!field) die('Missing field reference name. e.g. "Custom.RootCause", "Microsoft.VSTS.TCM.ReproSteps". Run `wi layout <wi-url|id>` to list them.');
-  const p = needWorkItemUrlOrId(rawUrl, config, flags);
+  const p = await withWorkItemProject(needWorkItemUrlOrId(rawUrl, config, flags), config, flags);
   const data = await wi.getWorkItem({ config, ...p });
   const v = (data.fields || {})[field];
   if (v === undefined) { console.error(`(field "${field}" is empty or does not exist on this work item)`); return; }
@@ -1835,7 +1835,13 @@ async function cmdWiSetField(rawUrl, field, value, flags, config) {
   // 'field' profile drops inline styles and turns tables into lists, which is what
   // survives the form's sanitizer.
   if (flags['from-markdown']) content = wi.markdownToFieldHtml(content);
-  const p = needWorkItemUrlOrId(rawUrl, config, flags);
+  const p = await withWorkItemProject(needWorkItemUrlOrId(rawUrl, config, flags), config, flags);
+
+  // The field must be one the item's form shows. Azure accepts a write to a field the
+  // form hides (or does not carry) without any error, and the text is then invisible on
+  // the item. Checked before images are planned, so a refusal uploads nothing, and the
+  // dry-run previews only a write that would be seen. Clearing a field is never refused.
+  const placement = content === '' ? null : await checkFormPlacement({ config, p, field, flags });
 
   // Local images: checked before anything is written; from here on `content` carries
   // the urls the uploads will get, so --verify, the render guard and the dry-run all
@@ -1904,6 +1910,51 @@ async function cmdWiSetField(rawUrl, field, value, flags, config) {
     throw err;
   }
   console.log(`Work item ${p.id} field "${field}" updated (rev ${res.rev}).`);
+  if (placement && placement.status === 'visible') {
+    const c = placement.control;
+    console.log(`  shown on the form: ${c.page === '(header)' ? 'header' : `"${c.page}"${c.group ? ` › "${c.group}"` : ''}`}${c.label ? ` (label "${c.label}")` : ''}`);
+  }
+  if (p.org && p.project) console.log(`  ${links.azureUrl({ org: p.org, project: p.project, kind: 'wi', id: p.id })}`);
+}
+
+/**
+ * Is `field` shown on the form of the item `p` (its own project and type)? Returns the
+ * verdict for a visible field, or for an absent one that is not long text (a backlog
+ * number, a date: written, with a note). Dies for a hidden field, or an absent long-text
+ * one, naming the long-form fields the form does show. --allow-hidden skips the check.
+ */
+async function checkFormPlacement({ config, p, field, flags }) {
+  if (flags['allow-hidden']) return null;
+  let item;
+  let form;
+  try {
+    item = await wi.getWorkItem({ config, ...p });
+    const type = (item.fields || {})['System.WorkItemType'] || 'Bug';
+    form = { type, ...(await wi.getFormLayout({ config, org: p.org, project: p.project, type })) };
+  } catch (e) {
+    die(`Could not read the form of #${p.id} to check that "${field}" is shown on it (${e.message}).\n`
+      + 'Nothing was written. Re-run with --allow-hidden to write without this check.');
+  }
+  const verdict = wi.checkFieldOnForm({ field, controls: form.controls, values: item.fields || {} });
+  if (verdict.status === 'visible') return verdict;
+  const formName = `the "${form.type}" form of project "${p.project}"${form.processName ? ` (process "${form.processName}")` : ''}`;
+  if (verdict.status === 'absent') {
+    let def = null;
+    try { def = await wi.getOrgFieldDefinition({ config, org: p.org, field }); } catch { /* unknown type: treat as long text */ }
+    if (def && def.type && !wi.isLongFormFieldType(def.type)) {
+      console.error(`note: "${field}" has no control on ${formName}; written anyway (a ${def.type} value, not text for a reader).`);
+      return verdict;
+    }
+  }
+  const why = verdict.status === 'hidden'
+    ? `is on ${formName} but HIDDEN there (label "${verdict.control.label}")`
+    : `has no control on ${formName}`;
+  const alt = verdict.alternatives.length
+    ? `Long-form fields this form shows:\n${verdict.alternatives.map((a) => `  "${a.label}"  ->  ${a.referenceName}  (${a.state})`).join('\n')}\n`
+    : '';
+  die(`Refusing to write "${field}": it ${why}. Azure would accept the write and nobody would see it on the item.\n`
+    + alt
+    + 'Nothing was written. Pick a field the form shows, or re-run with --allow-hidden if writing there is intended.');
 }
 
 // Local images in a field body (`<img src="./shot.png">`, or `![alt](./shot.png)` with
@@ -2021,14 +2072,18 @@ function reportVerifyVerdict(verdict, field, flags) {
 }
 
 async function cmdWiLayout(rawUrl, flags, config) {
-  const p = needWorkItemUrlOrId(rawUrl, config, flags);
+  // The form belongs to the item's project (its Area path root): the saved default can
+  // be another project, with another process that shows or hides the same field.
+  const p = await withWorkItemProject(needWorkItemUrlOrId(rawUrl, config, flags), config, flags);
   const type = (flags.type && flags.type !== true) ? flags.type
     : (await wi.getWorkItem({ config, ...p })).fields?.['System.WorkItemType'] || 'Bug';
-  const { witRefName, controls } = await wi.getFormLayout({ config, org: p.org, project: p.project, type });
-  console.log(`Form layout for "${type}" (${witRefName}) — label -> field reference name:\n`);
+  const { witRefName, processName, controls } = await wi.getFormLayout({ config, org: p.org, project: p.project, type });
+  console.log(`Form layout for "${type}" (${witRefName}) — project "${p.project}"${processName ? `, process "${processName}"` : ''} — label -> field reference name:\n`);
   for (const c of controls) {
-    console.log(`  "${c.label}"  ->  ${c.referenceName}`);
+    const where = c.page && c.page !== '(header)' ? `   [${c.page}${c.group ? ` › ${c.group}` : ''}]` : '';
+    console.log(`  "${c.label}"  ->  ${c.referenceName}${where}${c.visible ? '' : '   HIDDEN on the form: a write succeeds and nobody sees it'}`);
   }
+  if (p.org && p.project && p.id != null) console.log(`\n${links.azureUrl({ org: p.org, project: p.project, kind: 'wi', id: p.id })}`);
 }
 
 // A work item's project is the root of its Area path, not whatever project the config
@@ -3676,10 +3731,10 @@ Usage:
 
   azure-connector wi get         <wi-url>
   azure-connector wi search      [<title-term>] --project <p> [--type <t>] [--state <s>] [--wiql "<q>"] [--fields a,b] [--json]   # WIQL search; auto-paginates batch fetch
-  azure-connector wi layout      <wi-url> [--type <wit>]                   # map form labels -> field reference names (discover custom fields, incl. empty ones)
+  azure-connector wi layout      <wi-url> [--type <wit>]                   # map form labels -> field reference names, in the item's own project; marks HIDDEN controls
   azure-connector wi fields      <wi-url> [--all] [--filter <substr>]      # list field reference names + values (empty fields are omitted by the API)
   azure-connector wi field       <wi-url> <fieldRef>                       # print one field's raw value (e.g. for an edit round-trip)
-  azure-connector wi set-field   <wi-url> <fieldRef> [--body-file <path>] [--attach-images] [--allow-empty]   # set ANY field from a file (HTML/markdown/plain)
+  azure-connector wi set-field   <wi-url> <fieldRef> [--body-file <path>] [--attach-images] [--allow-empty] [--allow-hidden]   # set a field the item's form shows (hidden/absent long text refused)
   azure-connector wi comments    <wi-url> [--ids] [--raw]                  # --ids lists comment IDs (newest first); --raw dumps raw HTML
   azure-connector wi comment     <wi-url> --body-file <path> [--field <ref>] [--as-comment] [--mention creator,assignee,<email>]   # --mention adds real @mentions (notifies); if the WI has long-form custom fields (a "Root Cause" control, etc.) it lists them and stops; --field <ref> routes the body into that field, --as-comment posts anyway
   azure-connector wi edit-comment <wi-url> <commentId> --body-file <path> # Markdown file (converted to HTML); inline text is not supported
@@ -3931,4 +3986,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, normalizeAzureRepoPath, demangleMsysArg, unescapeDescription, needPrUrlOrId, needWorkItemUrlOrId, supportsJson, JSON_COMMANDS, rawContentType };
+module.exports = { parseArgs, withWorkItemProject, normalizeAzureRepoPath, demangleMsysArg, unescapeDescription, needPrUrlOrId, needWorkItemUrlOrId, supportsJson, JSON_COMMANDS, rawContentType };

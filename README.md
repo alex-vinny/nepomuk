@@ -888,6 +888,17 @@ are not returned by the API**, so you cannot discover an empty custom field from
 > Rule of thumb: before editing or commenting on a work item, run `wi layout` to learn the
 > real field reference names instead of guessing.
 
+> **The form is the item's project's, and a field can be on it and still hidden.** Two
+> projects may use different processes; the same field (say `Microsoft.VSTS.TCM.SystemInfo`)
+> can be a visible "Fix applied" section in one and a hidden control in the other. The API
+> accepts a write to a hidden field with a 200, and the text is then invisible on the item.
+> So `wi layout`, `wi fields`, `wi field` and `wi set-field` resolve the project from the
+> item's Area path (an explicit `--project` still wins), `wi layout` marks `HIDDEN` controls
+> and shows `[page › group]`, and `wi set-field` **refuses** a hidden field, or long text
+> for a field with no control, listing the long-form fields the form does show and whether
+> each is empty. `--allow-hidden` writes anyway; clearing a field is never refused. After a
+> write it says where the field shows and prints the item URL in the item's own project.
+
 > **Fallback when the field doesn't exist (work items only):** work item *types* differ — a
 > "Bug" may carry `Custom.RootCause` / `Custom.ImplementedSolution` while a
 > "Bug Task" (or Task/PBI) does **not**. If `wi layout` shows the requested custom field is
@@ -914,6 +925,7 @@ node index.js wi set-field <wi-url> <fieldRef> --body-file <path> --verify [--ag
 node index.js wi set-field <wi-url> <fieldRef> --body-file <path> --dry-run
 node index.js wi set-field <wi-url> <fieldRef> --body-file <path> --attach-images   # local <img> → attachment url
 node index.js wi set-field <wi-url> <fieldRef> --allow-empty       # clear a field
+node index.js wi set-field <wi-url> <fieldRef> --body-file <path> --allow-hidden   # write a field the form hides (on purpose)
 ```
 
 > **`--attach-images` — prints inside a field.** A body that points at a local file

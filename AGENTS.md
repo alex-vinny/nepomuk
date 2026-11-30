@@ -215,7 +215,7 @@ effect the moment it is invoked.**
 | `pr complete` | **yes** | **requires `--yes`**; previews otherwise. Refuses an inactive/draft/conflicting PR, pending policies without `--bypass`/`--auto`, and `--bypass` over a negative vote without `--force` |
 | `pr vote` | **yes** — the PAT identity's vote | **requires `--yes`**; previews otherwise. Refuses an inactive PR and, with `--expect-head`, a moved head; reads the PR back after the write |
 | `wi get|search|fields|field|layout|comments|updates|relations|missing|link` | no | — |
-| `wi set-field` | **yes** | `--dry-run`, `--verify`, and always-on guards: render (markup the form drops), configured generated-block markers kept intact (`generatedBlocks` in the config or `generated-blocks.json`), personal-data-shaped text (CPF, phone, e-mail; kind and count only). `--force` overrides |
+| `wi set-field` | **yes** | `--dry-run`, `--verify`, and always-on guards: form placement (the field must be shown on the item's own form: hidden, or absent long text, is refused; `--allow-hidden` overrides), render (markup the form drops), configured generated-block markers kept intact (`generatedBlocks` in the config or `generated-blocks.json`), personal-data-shaped text (CPF, phone, e-mail; kind and count only). `--force` overrides |
 | `wi set-state` | **yes** | `--dry-run` + always-on rule preflight |
 | `wi complete` | **yes** | `--dry-run`; with `--state`, the rule preflight of §8.6 |
 | `wi comment` | **yes** | field-routing gate (exit 2); `--mention` resolved before the write (unknown or ambiguous person = nothing posted), read back after (anchor dropped = exit 1) |
@@ -310,9 +310,11 @@ Resolve it by choosing, explicitly:
 A work item type with no long-form custom fields posts with no friction. If the layout
 cannot be fetched the gate is skipped rather than blocking a legitimate comment.
 
-> **If `wi layout` shows the field is not on that work item type, do not try to set it**
-> — the write will fail. Post a comment instead and say the field was absent. Work item
-> *types* differ: a "Bug" may carry fields a "Task" does not.
+> **If `wi layout` shows the field is not on that work item type, or marks it HIDDEN, do
+> not write it.** A field that exists in the organization is accepted by the API even when
+> the item's form hides it or has no control for it: the write returns 200 and nobody sees
+> the text. `wi set-field` refuses that case (§8.9). Work item *types* differ, and so do
+> *processes*: the same field can be shown on one project's form and hidden on another's.
 
 ---
 
@@ -356,6 +358,19 @@ by default, or a local file with `--against` (for an offline report or wiki page
 > a browser before overwriting it.
 
 A failed verdict writes nothing; `--force` proceeds anyway.
+
+### 8.9 `wi set-field`: the field must be shown on the item's form (on by default)
+
+Before anything is written (and before `--attach-images` uploads anything), the item's
+own form is read: the project is the item's Area path root, never the saved default, and
+the type is the item's. A field whose control, group or page is hidden is **refused**; so
+is long text (`html`/`plainText` in the field catalog) for a field with no control at all.
+A short typed value with no control (a backlog number, a date) is written with a note on
+stderr. Clearing a field (`--allow-empty`) is never refused. The refusal lists the
+long-form fields the form does show, each marked `empty`, `placeholder` or `filled`.
+`--allow-hidden` skips the check; if the form cannot be read the write is refused and
+names that flag. After a write, the output names where the field shows ("Details" ›
+group) and prints the item URL with the item's project.
 
 ### 8.3 `pr comment --expect-head <sha>`
 
@@ -581,10 +596,10 @@ comment reading "Bob voted 10" is correctly ignored.
 |---|---|---|
 | `wi get <url\|id>` | `--project`, `--json` | Id, type, state, title, assignee, area, iteration, priority, description, acceptance criteria, tags. |
 | `wi search [<title-term>]` | `--project` (**required**), `--type`, `--state`, `--wiql "<q>"`, `--title-contains`, `--fields a,b,c`, `--json` | The **positional is the title term**, not the project. WIQL returns only ids, so results are hydrated in batches of **200** — the 200-item batch limit is never hit. `--wiql` overrides the built filters. Default fields: id, title, state, type. |
-| `wi layout <url\|id>` | `--type <wit>`, `--project` | Maps form **label → field reference name**, including fields that are empty. This is the reliable way to discover custom field names. |
+| `wi layout <url\|id>` | `--type <wit>`, `--project` | Maps form **label → field reference name**, including fields that are empty, with `[page › group]` and **HIDDEN** marked. Reads the form of the item's own project (Area path root; an explicit `--project` wins) and prints that project, its process and the item URL. This is the reliable way to discover custom field names. |
 | `wi fields <url\|id>` | `--all`, `--filter <substr>`, `--project` | Reference name = value, HTML stripped, values truncated at 120 chars unless `--all`. **Empty fields are not returned by the API** — use `wi layout` or `wi missing`. |
 | `wi field <url\|id> <fieldRef>` | `--project` | One field's raw value, for an edit round-trip. |
-| `wi set-field <url\|id> <fieldRef> ["<value>"]` | `--body-file`, `--from-markdown`, `--attach-images` (local `<img>` uploaded, linked and referenced by url; same-name identical file reused; refused without the flag), `--allow-empty`, `--verify`, `--against <file>`, `--force`, `--dry-run` | Inline scalar or file body. See §8.1–8.2. `--allow-empty` is required to clear a field. **Writes.** |
+| `wi set-field <url\|id> <fieldRef> ["<value>"]` | `--body-file`, `--from-markdown`, `--attach-images` (local `<img>` uploaded, linked and referenced by url; same-name identical file reused; refused without the flag), `--allow-empty`, `--allow-hidden`, `--verify`, `--against <file>`, `--force`, `--dry-run` | Inline scalar or file body. See §8.1–8.2 and §8.9 (the field must be shown on the item's form). `--allow-empty` is required to clear a field. **Writes.** |
 | `wi missing <url\|id>` | `--all`, `--type`, `--json` | Form layout joined to current values, so "which fields are unanswered?" is answerable at all. Reports `empty`, `placeholder` and `filled` separately — a lone `.`, `-` or `n/a` reads as filled everywhere else but says nothing. Defaults to custom long-form controls; `--all` covers every control on the form. |
 | `wi comments <url\|id>` | `--ids`, `--raw`, `--project` | Default view is rendered with `[1]`/`[2]` display indices. `--ids` lists the **real comment ids** needed to edit. `--raw` dumps the source HTML so an edit can be minimal. |
 | `wi comment <url\|id>` | `--body-file` (**required**), `--field <ref>`, `--as-comment` (alias `--force`) | See §7.3. A local image (`![alt](./shot.png)`, relative to the body file) is inlined as base64, and a body over **65,536** characters of HTML is refused — Azure would silently drop the excess. If Azure answers an error **after** storing the comment, the error names the stored id and says not to retry. The project comes from the item's Area path unless `--project` is passed. **Writes, exit 2 on the gate.** |
@@ -852,7 +867,8 @@ same numbers.
 5. **Rich text goes in a file.** The only inline exceptions are a PR description and a
    short scalar field value.
 6. **Discover field names, never guess them.** `wi layout` first; the form label is not
-   the reference name, and empty fields do not appear in `wi get`.
+   the reference name, and empty fields do not appear in `wi get`. The form that counts is
+   the one of the item's own project: a field shown in one process can be hidden in another.
 7. **Pass `--project` explicitly** on `wi updates`, `wi search`, `sprints` and the bulk
    modes. A wrong or missing project reads as "does not exist".
 8. **Reference artifacts as `#id` and `!id`** in any prose body — Azure auto-links its own
