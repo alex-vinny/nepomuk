@@ -2263,6 +2263,17 @@ async function cmdWiSetState(rawUrl, state, config, flags) {
   if (!state) die('Missing state argument. e.g. "To Do", "In Progress", "Done".');
   const p = needWorkItemUrlOrId(rawUrl, config, flags);
   const ops = [{ op: 'add', path: '/fields/System.State', value: state }];
+  // Fields the transition requires (a picklist, the assignee) go in the same PATCH, so the move
+  // is one revision and the preflight validates the state and the fields together.
+  if (flags.field != null) {
+    const { fields, errors } = wi.parseFieldAssignments(flags.field);
+    if (Object.keys(fields).some((r) => r.toLowerCase() === 'system.state')) errors.push('--field System.State: the state is the positional argument');
+    if (errors.length) die(`Nothing was written:\n${errors.map((m) => `  ✗ ${m}`).join('\n')}`);
+    for (const [ref, value] of Object.entries(fields)) {
+      wi.assertRenderableFieldValue(ref, value, { force: !!flags.force });
+      ops.push({ op: 'add', path: `/fields/${ref}`, value });
+    }
+  }
 
   if (!flags['no-preflight']) {
     try {
@@ -2280,8 +2291,9 @@ async function cmdWiSetState(rawUrl, state, config, flags) {
     return;
   }
 
-  await wi.setState({ config, ...p, state });
-  console.log(`Work item ${p.id} set to "${state}".`);
+  if (ops.length > 1) await wi.updateWorkItem({ config, ...p, ops });
+  else await wi.setState({ config, ...p, state });
+  console.log(`Work item ${p.id} set to "${state}"${ops.length > 1 ? ` with ${ops.slice(1).map((o) => o.path.slice(8)).join(', ')}` : ''}.`);
 }
 
 // Turn a rule-validation rejection into something actionable: which field, and what
@@ -2312,7 +2324,7 @@ async function explainStateRejection({ config, p, state, error, flags }) {
       console.error(`  ${f.name || f.ref}  (${f.ref})`);
       if (f.allowed.length) {
         console.error('    accepts: ' + f.allowed.map((v) => `"${v}"`).join(', '));
-        console.error(`    set it with: wi set-field ${p.id} ${f.ref} "<value>"`);
+        console.error(`    set it with: wi set-state ${p.id} "${state}" --field ${f.ref}="<value>"`);
       } else {
         console.error('    free text — no picklist.');
       }
@@ -3739,7 +3751,7 @@ Usage:
   azure-connector wi comment     <wi-url> --body-file <path> [--field <ref>] [--as-comment] [--mention creator,assignee,<email>]   # --mention adds real @mentions (notifies); if the WI has long-form custom fields (a "Root Cause" control, etc.) it lists them and stops; --field <ref> routes the body into that field, --as-comment posts anyway
   azure-connector wi edit-comment <wi-url> <commentId> --body-file <path> # Markdown file (converted to HTML); inline text is not supported
   azure-connector wi delete-comment <wi-url> <commentId>    # delete a comment (get id via wi comments --ids)
-  azure-connector wi set-state   <wi-url> "<state>"          # e.g. "In Progress", "Done"
+  azure-connector wi set-state   <wi-url> "<state>" [--field <Ref>=<value>]... [--dry-run]   # e.g. "In Progress", "Done"; --field fills what the transition requires in the same PATCH
   azure-connector wi set-estimate <wi-url> <hours> [--dry-run]   # opens a task: OriginalEstimate + RemainingWork (never CompletedWork)
   azure-connector wi complete    <wi-url> --hours <n> [--state "Done"] [--assignee <email>] [--dry-run] # CompletedWork = n, RemainingWork = 0; the state changes only with --state (one PATCH, preflighted)
   azure-connector wi link-pr    <wi-url> <pr-url>           # link an existing PR to the work item

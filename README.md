@@ -1255,7 +1255,10 @@ them — run `wi layout` first to discover the field reference names.
 
 ```bash
 node index.js wi set-state <wi-url> "Code Review"
+node index.js wi set-state <wi-url> "Done" --field "Custom.Outcome=Fixed" --field "System.AssignedTo=dev@example.com" --dry-run
 ```
+
+`--field <Ref>=<value>` (repeatable) sends the fields a transition requires in the same PATCH as the state.
 
 Sets `System.State`. The value must be one of the states that work item type actually defines
 (a custom process can name them anything — `To Do`, `In Progress`, `Code Review`, `Done`, …)
