@@ -26,7 +26,7 @@
  *   wi edit-comment <wi-url> <commentId> --body-file <path> [--mention ...]   Edit a comment in place (Markdown file)
  *   wi delete-comment <wi-url> <commentId>   Delete a work item comment (get id via `wi comments --ids`)
  *   wi set-state <wi-url> <state>  Change a work item's state (System.State)
- *   wi complete <wi-url> --hours <n> [--state "Done"] [--assignee <email>] [--dry-run]  Record the work; close only with --state
+ *   wi complete <wi-url> --hours <n> [--state "Done"] [--assignee <email>] [--no-preflight] [--dry-run]  Record the work; close only with --state (type fields checked, preflighted)
  *   wi link-pr  <wi-url> <pr-url>  Link an existing pull request to a work item
  *   wi add-link <wi> <target> [--type related|parent|child|…] [--yes]  Link two work items (dry-run unless --yes)
  *   wi relink   <wi> <target> --to <type> [--type <current>] [--yes]  Turn one link into another type (dry-run unless --yes)
@@ -2816,24 +2816,83 @@ async function cmdWiCreateTasks(rawParentUrl, flags, config) {
   }
 }
 
+// The hours commands (`wi set-estimate`, `wi complete`) share this guard. It reads the item's type
+// and its project (Area path root), lists the type's fields in one call and holds the PATCH against
+// them: a type with no field for the hours is refused here (exit 1, nothing written) instead of
+// failing on the write with Azure's raw error, and a RemainingWork the type lacks is left out.
+// Some processes log hours only on a child Task (a Bug with Effort and no CompletedWork).
+// A field listing that cannot be read is not fatal: the board's validateOnly preflight still runs.
+async function holdHoursToType({ config, p, ops, primary, hours, state }) {
+  const item = await wi.getWorkItem({ config, ...p });
+  const f = item.fields || {};
+  const type = f['System.WorkItemType'];
+  const project = links.projectFromAreaPath(f['System.AreaPath']) || f['System.TeamProject'] || p.project;
+  let fields = null;
+  if (type && project) {
+    try {
+      fields = await wi.getTypeFields({ config, org: p.org, project, type });
+    } catch (e) {
+      const why = String(e && e.message ? e.message : e).split('\n')[0];
+      console.error(`note: could not read the fields of type "${type}" (${why}); the board's preflight still runs.`);
+    }
+  }
+  const held = tasks.checkHoursFields({ ops, fields, primary });
+  if (held.missing) die(tasks.missingHoursFieldMessage({ id: p.id, type, project, field: held.missing, hours, state }));
+  const notes = held.dropped.map((ref) => {
+    const name = ref.split('.').pop();
+    return `${name} not written (type "${type}" has no ${name})`;
+  });
+  return { ops: held.ops, notes };
+}
+
+// A preflight rejection of an hours PATCH with no state in it: `explainStateRejection` speaks of
+// a transition, so this one names the update instead. Falls back to the raw error, like it.
+function explainHoursRejection({ p, what, error }) {
+  const msg = String(error && error.message ? error.message : error);
+  console.error(`Cannot ${what} on #${p.id} — the board rejected the update. Nothing was written.\n`);
+  const { referenceNames, labels } = wi.parseRuleValidationErrors(msg);
+  const named = referenceNames.length ? referenceNames : labels;
+  if (named.length) {
+    console.error(`  Field(s) named in the rejection: ${named.join(', ')}`);
+    console.error(`  Find the reference name with: wi layout ${p.id}\n`);
+  }
+  console.error('Azure said:\n' + msg.split('\n').map((l) => '  ' + l).join('\n'));
+  process.exitCode = 1;
+}
+
+const preflightNote = (flags) => (flags['no-preflight'] ? ' (preflight skipped by --no-preflight)' : ' (validated by the board)');
+
 async function cmdWiSetEstimate(rawUrl, hoursStr, config, flags) {
   if (!hoursStr) die('Missing hours. Usage: wi set-estimate <wi-url|id> <hours>');
   const hours = parseFloat(hoursStr);
   if (isNaN(hours)) die(`Invalid hours: ${hoursStr}`);
   const p = needWorkItemUrlOrId(rawUrl, config, flags);
-  const ops = [
+  let ops = [
     { op: 'add', path: '/fields/Microsoft.VSTS.Scheduling.OriginalEstimate', value: hours },
     { op: 'add', path: '/fields/Microsoft.VSTS.Scheduling.RemainingWork', value: hours },
   ];
+  let notes = [];
+  // Type fields, then the board's rules on the exact PATCH (validateOnly) — the dry run included,
+  // so it never promises a write the board would refuse. --no-preflight skips both.
+  if (!flags['no-preflight']) {
+    ({ ops, notes } = await holdHoursToType({ config, p, ops, primary: tasks.HOURS_FIELDS.original, hours }));
+    try {
+      await wi.validateUpdate({ config, ...p, ops });
+    } catch (e) {
+      explainHoursRejection({ p, what: 'set the estimate', error: e });
+      return;
+    }
+  }
+  const what = [...ops.map((o) => `${o.path.split('.').pop()} = ${o.value}`), ...notes].join(', ');
   // `--dry-run` is a known flag globally, so without this check it passed the strict-flag
   // gate and the estimate was written anyway (2026-10-30, Task #69736).
   if (flags['dry-run']) {
-    console.log(`DRY RUN — nothing written to #${p.id}.`);
-    console.log(`Would set OriginalEstimate = ${hours}, RemainingWork = ${hours}.`);
+    console.log(`DRY RUN — nothing written to #${p.id}${preflightNote(flags)}.`);
+    console.log(`Would set ${what}.`);
     return;
   }
   await wi.updateWorkItem({ config, ...p, ops });
-  console.log(`Work item #${p.id} estimate set to ${hours}h.`);
+  console.log(`Work item #${p.id} estimate set to ${hours}h${notes.length ? ` — ${notes.join(', ')}` : ''}.`);
 }
 
 // `wi complete` — the closing move that `set-estimate` is not. set-estimate opens a
@@ -2841,7 +2900,10 @@ async function cmdWiSetEstimate(rawUrl, hoursStr, config, flags) {
 // gates `Done` on CompletedWork rejects the transition until this runs.
 // Without --state it records the hours only and the state is left as it was: on
 // 2026-11-05 a run read as "closed" (the usage line said so) and the task stayed open.
-// With --state the hours, the assignee and the state go in one PATCH, preflighted.
+// With --state the hours, the assignee and the state go in one PATCH. With or without it, the
+// type's fields are checked and the PATCH is preflighted (validateOnly) unless --no-preflight:
+// before 2026-12-02 the preflight ran only with --state, so on a type without CompletedWork the
+// dry run promised the write and the real one failed with Azure's raw error.
 async function cmdWiComplete(rawUrl, flags, config) {
   const raw = (flags.hours != null && flags.hours !== true) ? flags.hours : null;
   if (raw == null) {
@@ -2858,19 +2920,29 @@ async function cmdWiComplete(rawUrl, flags, config) {
   const hours = ops[0].value;
   const p = needWorkItemUrlOrId(rawUrl, config, flags);
   let remaining = 'RemainingWork = 0';
+  const isRemaining = (o) => o.path.endsWith('/Microsoft.VSTS.Scheduling.RemainingWork');
 
-  if (state && !flags['no-preflight']) {
+  if (!flags['no-preflight']) {
+    const held = await holdHoursToType({ config, p, ops, primary: tasks.HOURS_FIELDS.completed, hours, state });
+    ops = held.ops;
+    if (held.notes.length) remaining = held.notes.join(', ');
     try {
       await wi.validateUpdate({ config, ...p, ops });
     } catch (first) {
       let e = first;
       // Task already in a state where the process keeps RemainingWork empty: send no value.
-      if (tasks.onlyRemainingWorkMustBeEmpty(first && first.message)) {
-        ops = ops.filter((o) => !o.path.endsWith('/Microsoft.VSTS.Scheduling.RemainingWork'));
-        remaining = `RemainingWork left empty (the board keeps it empty in "${state}")`;
+      if (ops.some(isRemaining) && tasks.onlyRemainingWorkMustBeEmpty(first && first.message)) {
+        ops = ops.filter((o) => !isRemaining(o));
+        remaining = state
+          ? `RemainingWork left empty (the board keeps it empty in "${state}")`
+          : 'RemainingWork left empty (the board keeps it empty in the current state)';
         try { await wi.validateUpdate({ config, ...p, ops }); e = null; } catch (again) { e = again; }
       }
       if (e) {
+        if (!state) {
+          explainHoursRejection({ p, what: 'record the hours', error: e });
+          return;
+        }
         await explainStateRejection({ config, p, state, error: e, flags });
         if (!assignee && tasks.rejectsMissingAssignee(e && e.message)) {
           console.error(`\nThis board needs someone on the task to reach "${state}": add --assignee <email>.`);
@@ -2883,7 +2955,7 @@ async function cmdWiComplete(rawUrl, flags, config) {
     + (assignee ? `, AssignedTo = ${assignee}` : '')
     + (state ? `, State = "${state}"` : '');
   if (flags['dry-run']) {
-    console.log(`DRY RUN — nothing written to #${p.id}${state && !flags['no-preflight'] ? ' (validated by the board)' : ''}.`);
+    console.log(`DRY RUN — nothing written to #${p.id}${preflightNote(flags)}.`);
     console.log(`Would set ${what}.`);
     if (!state) console.log('State would stay as it is — add --state "Done" to close the task.');
     return;
@@ -3771,8 +3843,8 @@ Usage:
   azure-connector wi edit-comment <wi-url> <commentId> --body-file <path> # Markdown file (converted to HTML); inline text is not supported
   azure-connector wi delete-comment <wi-url> <commentId>    # delete a comment (get id via wi comments --ids)
   azure-connector wi set-state   <wi-url> "<state>" [--field <Ref>=<value>]... [--dry-run]   # e.g. "In Progress", "Done"; --field fills what the transition requires in the same PATCH
-  azure-connector wi set-estimate <wi-url> <hours> [--dry-run]   # opens a task: OriginalEstimate + RemainingWork (never CompletedWork)
-  azure-connector wi complete    <wi-url> --hours <n> [--state "Done"] [--assignee <email>] [--dry-run] # CompletedWork = n, RemainingWork = 0; the state changes only with --state (one PATCH, preflighted)
+  azure-connector wi set-estimate <wi-url> <hours> [--no-preflight] [--dry-run]   # opens a task: OriginalEstimate + RemainingWork (never CompletedWork); type fields checked, preflighted
+  azure-connector wi complete    <wi-url> --hours <n> [--state "Done"] [--assignee <email>] [--no-preflight] [--dry-run] # CompletedWork = n, RemainingWork = 0; the state changes only with --state; always one PATCH, preflighted (a type without CompletedWork is refused)
   azure-connector wi link-pr    <wi-url> <pr-url>           # link an existing PR to the work item
   azure-connector wi add-link    <wi-url|id> <target-url|id> [--type related|parent|child|predecessor|successor|duplicate|duplicate-of] [--comment "<t>"] [--yes]
                                  # link two work items (default: related); skips an existing identical link; dry-run unless --yes

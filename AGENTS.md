@@ -217,10 +217,10 @@ effect the moment it is invoked.**
 | `wi get|search|fields|field|layout|comments|updates|relations|missing|link` | no | — |
 | `wi set-field` | **yes** | `--dry-run`, `--verify`, and always-on guards: form placement (the field must be shown on the item's own form: hidden, or absent long text, is refused; `--allow-hidden` overrides), render (markup the form drops), configured generated-block markers kept intact (`generatedBlocks` in the config or `generated-blocks.json`), personal-data-shaped text (CPF, phone, e-mail; kind and count only). `--force` overrides |
 | `wi set-state` | **yes** | `--dry-run` + always-on rule preflight |
-| `wi complete` | **yes** | `--dry-run`; with `--state`, the rule preflight of §8.6 |
+| `wi complete` | **yes** | `--dry-run`; always-on hours guard of §8.10 (type fields + rule preflight, with or without `--state`); `--no-preflight` skips it |
 | `wi comment` | **yes** | field-routing gate (exit 2); `--mention` resolved before the write (unknown or ambiguous person = nothing posted), read back after (anchor dropped = exit 1) |
 | `wi edit-comment`, `wi delete-comment` | **yes** | none |
-| `wi set-estimate` | **yes** | `--dry-run` |
+| `wi set-estimate` | **yes** | `--dry-run`; always-on hours guard of §8.10; `--no-preflight` skips it |
 | `wi link-pr` | **yes** | none |
 | `wi add-link` | **yes** | **requires `--yes`**; previews otherwise. Same-level hierarchy guard (§8.7) on `--type parent|child` |
 | `wi relink`, `wi unlink` | **yes** | **requires `--yes`**; previews otherwise. One PATCH pinned to the revision it was read at; `relink` to parent/child runs the hierarchy guard |
@@ -320,7 +320,7 @@ cannot be fetched the gate is skipped rather than blocking a legitimate comment.
 
 ## 8. Guards that can refuse a write
 
-Six independent checks. Each one exists because the failure it prevents is silent.
+Ten independent checks. Each one exists because the failure it prevents is silent.
 
 ### 8.1 Always on: the render guard
 
@@ -454,6 +454,24 @@ Before the preview, in this order; each refusal exits **1** and nothing is writt
 `wi updates`, which read one `--field <ref>`, refuse the list before any request.
 
 ---
+
+### 8.10 `wi complete` / `wi set-estimate`: the hours guard (on by default)
+
+Before the PATCH, with or without `--state`, and before a `--dry-run` preview:
+
+1. **The type's fields.** The item is read for its type and its project (Area path root), and
+   the type's fields are listed in one call. A type without the field the command writes
+   (`CompletedWork` for `complete`, `OriginalEstimate` for `set-estimate`) is refused, exit
+   **1**, nothing written: the message names the type, the project and the field, and the
+   child-Task route (`wi create-task <id> "<title>" --estimate <h> --yes`, then
+   `wi complete <task-id> --hours <h> --state "Done"`). Some processes log hours only on a
+   child Task. A type without `RemainingWork` gets the other field only, and the output says
+   so. A field listing that cannot be read is a stderr note, not a refusal.
+2. **The board's rules.** The exact PATCH goes with `validateOnly=true`. A rejection writes
+   nothing and exits 1; with `--state` it is explained as in §8.6, without it as an update.
+
+So a dry run never promises a write the board would refuse; its first line says
+`(validated by the board)`. `--no-preflight` skips both steps: no read, the PATCH as given.
 
 ## 9. Command reference
 
@@ -609,8 +627,8 @@ comment reading "Bob voted 10" is correctly ignored.
 | `wi edit-comment <url\|id> <commentId>` | `--body-file` (**required**) | Get the id from `wi comments --ids`. Same image inlining, length cap, stored-anyway check and Area-path project as `wi comment`. **Writes, no dry-run.** |
 | `wi delete-comment <url\|id> <commentId>` | — | Azure soft-deletes it. Project from the Area path, as above. **Writes, no dry-run.** |
 | `wi set-state <url\|id> "<state>"` | `--field <Ref>=<value>` (repeatable), `--no-preflight`, `--dry-run`, `--type` | See §8.6. **Writes.** |
-| `wi set-estimate <url\|id> <hours>` | — | Writes `OriginalEstimate` **and** `RemainingWork`. **Never touches `CompletedWork`**, despite the name. This is the *opening* move. `--dry-run` previews (honoured since 2026-10-30; before that it was accepted and ignored, and the estimate was written). **Writes.** |
-| `wi complete <url\|id> --hours <n>` | `--state "<state>"`, `--assignee <email>`, `--no-preflight`, `--dry-run` | The closing move: `CompletedWork = n`, `RemainingWork = 0`. A board that gates `Done` on `CompletedWork` rejects the transition until this runs. **The state changes only with `--state`**; without it the hours are recorded and the task stays where it was (stderr says so). With `--state`, the hours, `--assignee` and the state go in **one** PATCH, validated first like `set-state` (nothing written on a rejection; a rejection about an empty Assigned To names `--assignee`). Pass `--hours 0` when the task closed without delivery — the record should not claim work that did not happen. **Writes.** |
+| `wi set-estimate <url\|id> <hours>` | `--no-preflight`, `--dry-run` | Writes `OriginalEstimate` **and** `RemainingWork` (the latter left out when the type has none; a type without `OriginalEstimate` is refused, §8.10). **Never touches `CompletedWork`**, despite the name. This is the *opening* move. `--dry-run` previews (honoured since 2026-10-30; before that it was accepted and ignored, and the estimate was written). **Writes.** |
+| `wi complete <url\|id> --hours <n>` | `--state "<state>"`, `--assignee <email>`, `--no-preflight`, `--dry-run` | The closing move: `CompletedWork = n`, `RemainingWork = 0`. A board that gates `Done` on `CompletedWork` rejects the transition until this runs. **The state changes only with `--state`**; without it the hours are recorded and the task stays where it was (stderr says so). The hours guard of §8.10 runs with or without `--state`: a type without `CompletedWork` is refused naming the child-Task route, a type without `RemainingWork` gets `CompletedWork` only, and the PATCH is validated first (nothing written on a rejection). With `--state`, the hours, `--assignee` and the state go in **one** PATCH, validated like `set-state` (a rejection about an empty Assigned To names `--assignee`). Pass `--hours 0` when the task closed without delivery — the record should not claim work that did not happen. **Writes.** |
 | `wi create --project <p> --type "<type>" --title "<t>"` | `--body-file` (+ `--from-markdown`), `--desc`, `--body-field <Ref>`, `--field <Ref>=<value>` (repeatable), `--area`, `--iteration`, `--assignee <email>`, `--activity <name>`, `--parent <id>`, `--allow-same-level`, `--team <t>`, `--org`, `--no-validate`, `--no-preflight`, `--force`, `--yes` | Creates a work item of **any** type (Product Backlog Item, Bug, Feature, …); the body goes to `System.Description`, or to `--body-field`. `--field` sets any other field (cut at the first `=`; a field with its own flag is refused). Prints the resolved plan — every field of the patch — and exits unless `--yes`. Before the preview, §8.8 runs: render and personal-data checks, picklist check, and Azure's rules with `validateOnly`; a required field missing exits **1** naming each field, its accepted values and the `--field` that adds it (same output when the create itself returns `TF401320`). `--parent` links it as a child, after the hierarchy guard of §8.7 (preview included). **Writes only with `--yes`.** |
 | `wi create-task <parent-url\|id> "<title>"` | `--estimate <h>`, `--desc`, `--assignee <email>`, `--activity <name>`, `--field <Ref>=<value>` (repeatable), `--allow-same-level`, `--team <t>` | Creates a `Task` as a child; a parent on the Task level (another Task type) is refused by the hierarchy guard. **Inherits the parent's Area Path, Iteration Path and Assignee** unless overridden. `--activity` defaults to `Development` because some processes make Activity required, and a Task created without it fails with `TF401320`. **Previews unless `--yes`** (since 2026-10-27; it used to write with no dry-run). |
 | `wi create-tasks <parent-url|id> --plan <file.json>` | `--assignee <email>`, `--activity <name>`, `--field <Ref>=<value>` (repeatable; every Task), `--yes` | Every Task of a plan file under one parent, in order. Plan = list of `{ title|titulo, hours|horas, desc, activity, assignee }`, or an object keyed by parent id (one file for a whole Feature). The whole plan is validated before the first create; stops at the first failure and lists what was already created. **Previews unless `--yes`.** |
@@ -894,8 +912,8 @@ same numbers.
 npm test      # or: node --test
 ```
 
-383 tests, Node's built-in `node:test`. **No Azure, no PAT.** Every test is pure except
-two kinds. The transport, comment, `wi detach`, `pr attach`, `pr vote`, PR thread and hierarchy/relink tests drive the lib or the CLI
+425 tests, Node's built-in `node:test`. **No Azure, no PAT.** Every test is pure except
+two kinds. The transport, comment, `wi detach`, `pr attach`, `pr vote`, PR thread, hierarchy/relink and hours-guard tests drive the lib or the CLI
 against a throwaway `127.0.0.1` server on an ephemeral port — the only way to assert that a
 binary body leaves as bytes, that an error Azure returns *after* storing a comment is reported
 as stored, and that a vote is read back after the write. The `wi create` tests spawn the CLI in
@@ -906,6 +924,7 @@ config or reach a real org.
 |---|---|
 | `test/connector.test.js` | `parseArgs`, `normalizeAzureRepoPath` and `demangleMsysArg` (MSYS de-mangling of `--file`, `raw` paths and `--page`), `parseUrl`, `buildThreadBody` anchors, both Markdown profiles (including nested lists), the render guard, comment image inlining and the 65,536-character cap, the stored-anyway check on `addComment`/`editComment`, `wi create` dry-run, `loadConfig` profile resolution, the `build` helpers, the `wi attach` guards (`attachmentUploadUrl`, `attachmentRelation`, `checkAttachment`), the `wi detach` selection and patch (`findAttachmentRelation`, `fieldsReferencingAttachment`, `detachOps`, and `detachAttachment` against a loopback server), and the binary/JSON body split in `request()`. |
 | `test/wi-create-field.test.js` | `wi create --field / --body-field` and `create-task --field`: the parser (repetition, `=` in the value, bad refs, duplicates), the picklist match, the structured `TF401320` parse from a fixture shaped like Azure's `RuleValidationException` (`test/fixtures/tf401320-create.json`, generic field names) and its scrape fallback, and the CLI end to end against a fake Azure: full preview with nothing written, a missing required field named in the preview, a value outside the picklist refused before the rules run, a field the type lacks, `--yes` writing one POST with the list spelling, the same explanation on a refused create, the personal-data check, and the single-`--field` commands refusing a list. |
+| `test/wi-hours-preflight.test.js` | The hours guard of `wi complete` and `wi set-estimate` (§8.10): `checkHoursFields`, and the CLI against a fake Azure — a type without `CompletedWork`/`OriginalEstimate` refused with the child-Task route and no PATCH (dry run included), a type without `RemainingWork` getting the other field only, a normal type preflighted without `--state` and sending the same PATCH as before, a rule rejection without `--state`, an unreadable field listing, and `--no-preflight` reading nothing. |
 | `test/analytics.test.js` | The measurement helpers behind `wi updates`, `wi relations`, `sprints`, `pr timeline` and `repo`. |
 | `test/pr-attach.test.js` | `pr attach` and `--attach-images`: name cleaning, the reuse/refuse rule by SHA-1, url forms, error explanations, local-image detection (spaces, `<…>`, `%20`, titles, code left alone), `noRetryStatus` in `request()`, the recovered-after-error upload, and the CLI end to end against a fake Azure on an ephemeral port (preview, upload, re-run, clash, refused names, wrong project, no author e-mail, the 4000-char cap counted with urls). |
 | `test/guardrails.test.js` | Duplicate detection, head-movement detection, project-from-Area-path, the canonical link lines, and the field-write verifier including the 8192-byte truncation signature. |

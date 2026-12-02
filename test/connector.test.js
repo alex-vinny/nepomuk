@@ -1225,12 +1225,13 @@ test('wi create: the dry run already refuses a body the form would not render', 
   assert.doesNotMatch(res.stdout, /DRY RUN/, 'no preview of a write that would be refused');
 });
 
-test('wi set-estimate: --dry-run prints the plan and writes nothing', () => {
-  // The base url is a closed port: a write attempt would fail with exit 1, so exit 0
-  // here also proves no request left.
-  const res = runCli(() => ['wi', 'set-estimate', 'https://dev.azure.com/acme/Platform/_workitems/edit/42', '3', '--dry-run']);
+test('wi set-estimate: --dry-run --no-preflight prints the plan and sends no request', () => {
+  // The base url is a closed port: any request would fail with exit 1, so exit 0 here also
+  // proves none left. Without --no-preflight the dry run reads the type and asks the board
+  // (test/wi-hours-preflight.test.js).
+  const res = runCli(() => ['wi', 'set-estimate', 'https://dev.azure.com/acme/Platform/_workitems/edit/42', '3', '--dry-run', '--no-preflight']);
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /DRY RUN — nothing written to #42/);
+  assert.match(res.stdout, /DRY RUN — nothing written to #42 \(preflight skipped by --no-preflight\)/);
   assert.match(res.stdout, /OriginalEstimate = 3, RemainingWork = 3/);
   assert.doesNotMatch(res.stdout, /estimate set to/);
 });

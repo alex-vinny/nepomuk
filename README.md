@@ -1462,10 +1462,13 @@ keyed by parent id, so one file can carry a whole Feature:
 
 ```bash
 node index.js wi set-estimate <wi-url> <hours>
-node index.js wi set-estimate <wi-url> <hours> --dry-run
+node index.js wi set-estimate <wi-url> <hours> --dry-run   # validated by the board, nothing written
 ```
 
-Sets `OriginalEstimate` and `RemainingWork` (hours) on an existing work item.
+Sets `OriginalEstimate` and `RemainingWork` (hours) on an existing work item. Before the
+PATCH (and before the dry-run preview) the same hours guard as `wi complete` runs: a type
+without `OriginalEstimate` is refused, a type without `RemainingWork` gets `OriginalEstimate`
+only, and the board validates the exact PATCH. `--no-preflight` skips the guard.
 Use this instead of an inline `node -e` PATCH — the PAT stays inside the tool and is
 never exposed on the command line (inline PATs get blocked as credential leaks).
 
@@ -1483,7 +1486,7 @@ never exposed on the command line (inline PATs get blocked as credential leaks).
 node index.js wi complete <wi-url|id> --hours 6                          # hours only, state unchanged
 node index.js wi complete <wi-url|id> --hours 6 --state "Done"           # hours and state, one PATCH
 node index.js wi complete <wi-url|id> --hours 6 --state "Done" --assignee someone@example.com
-node index.js wi complete <wi-url|id> --hours 6 --state "Done" --dry-run # validated by the board, nothing written
+node index.js wi complete <wi-url|id> --hours 6 --dry-run                # validated by the board, nothing written
 ```
 
 Sets `CompletedWork = n` and `RemainingWork = 0` — the closing move to `set-estimate`'s
@@ -1495,7 +1498,20 @@ task stays in its current state; stderr says so. With `--state`, the hours, the 
 `--assignee` and the state are sent in **one** PATCH after the same rule preflight as
 `wi set-state` — two calls would leave the hours written and the state refused. Some boards
 refuse `Done` on a Task with nobody assigned (`TF401320`, Assigned To); the rejection then
-names `--assignee`. `--dry-run` with `--state` asks the board to validate and writes nothing.
+names `--assignee`.
+
+**The hours guard runs with or without `--state`.** The item is read for its type and its
+project (Area path root), and the type's fields are listed:
+
+- A type **without `CompletedWork`** is refused (exit 1, nothing written). Some processes log
+  hours only on a child Task (a Bug with an effort field and no `CompletedWork`); the message
+  names the type, the project and the field, and the route:
+  `wi create-task <id> "<title>" --estimate <h> --yes`, then `wi complete <task-id> --hours <h> --state "Done"`.
+- A type **without `RemainingWork`** gets `CompletedWork` only, and the output says so.
+- Then the exact PATCH goes to the board with `validateOnly=true`. A rejection writes nothing.
+
+`--dry-run` runs after both checks and says `(validated by the board)`: it never promises a
+write the board would refuse. `--no-preflight` skips the guard — no read, the PATCH as given.
 
 > Pass `--hours 0` when the task was closed without delivery. The record should not claim
 > work that did not happen.
