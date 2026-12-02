@@ -69,6 +69,11 @@ test('classifyCommentBody: Markdown-looking text inside <pre>/<code> does not co
   assert.strictEqual(classifyCommentBody('<p>use <code>**kwargs</code> here</p>'), 'html');
 });
 
+test('classifyCommentBody: CSS and script inside <style>/<script> are not Markdown', () => {
+  const src = '<style>\n* { box-sizing: border-box; }\n- not-a-list {}\n</style>\n<script>\n/**\n * doc\n */\n</script>\n<div><p>a</p></div>';
+  assert.strictEqual(classifyCommentBody(src), 'html');
+});
+
 test('classifyCommentBody: an inline tag with no Markdown is HTML', () => {
   assert.strictEqual(classifyCommentBody('<b>Note:</b> done<br>'), 'html');
 });

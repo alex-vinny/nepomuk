@@ -268,7 +268,7 @@ WI comment body format (`wi comment`, `wi edit-comment`):
 |---|---|
 | `--html` | stored as written, no heuristic (the `wi set-field` contract) |
 | `--markdown` | converted, even if it starts with a tag |
-| neither | classified: **HTML** if it starts with a tag and ends with a tag — closing, void (`<img>`, `<br>`) or self-closing — with HTML comments ignored at either end and no Markdown (`##`, `- `, `1. `, `\| \|` row, fence, `**bold**`, `[link](url)`) outside `<pre>`/`<code>`; **Markdown** if it does not start with a tag; otherwise **refused, exit 1, nothing written**, naming both flags |
+| neither | classified: **HTML** if it starts with a tag and ends with a tag — closing, void (`<img>`, `<br>`) or self-closing — with HTML comments ignored at either end and no Markdown (`##`, `- `, `1. `, `\| \|` row, fence, `**bold**`, `[link](url)`) outside `<pre>`/`<code>`/`<style>`/`<script>`; **Markdown** if it does not start with a tag; otherwise **refused, exit 1, nothing written**, naming both flags |
 
 `--html` with `--markdown` exits 1. An HTML body whose `<img src>` is a local path exits 1
 before any write (attach the file with `wi attach` and use its url, or use Markdown

@@ -43,7 +43,7 @@ and do not let an edit on one side propagate to the other unless explicitly inte
     HTML-escaped by the converter and shows literally (`<strong>` → `&lt;strong&gt;`, and any
     `&entity;` double-escapes to `&amp;entity;`). A whole-HTML body is stored as written: pass
     `--html`, or let the classifier recognise it (it starts and ends with a tag — `<img>` and
-    `<br>` at the end count — and has no Markdown outside `<pre>`/`<code>`). A body that starts
+    `<br>` at the end count — and has no Markdown outside `<pre>`/`<code>`/`<style>`/`<script>`). A body that starts
     with a tag but is not clean HTML is refused until you pick `--html` or `--markdown`.
     Supported constructs: `##`/`###`/`####` headings, `**bold**`, `` `inline code` ``, `-` lists (nested by indentation — two spaces under `-`, three under `1.`),
     `1.` numbered lists, `>` block quotes, `---` rules, GFM pipe tables, and fenced code blocks
@@ -1090,7 +1090,7 @@ A body is read one of three ways. `--html` stores the file as written (the same 
 with a tag. With neither flag the body is classified: one that **starts** with a tag and **ends**
 with a tag — closing (`</ol>`), void (`<img ...>`, `<br>`) or self-closing (`<hr/>`), HTML
 comments ignored at either end — and carries no Markdown (`##`, `- `, `1. `, `| |` rows,
-fences, `**bold**`, `[link](url)`) outside `<pre>`/`<code>` is HTML and stored as written; one
+fences, `**bold**`, `[link](url)`) outside `<pre>`/`<code>`/`<style>`/`<script>` is HTML and stored as written; one
 that does not start with a tag is Markdown; one that starts with a tag but is neither (loose text
 at the end, `<b>x</b> and **y**`) is **refused before any write**, asking for `--html` or
 `--markdown`. An HTML body whose `<img src>` points at a local file is refused too (attach the
