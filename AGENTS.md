@@ -199,7 +199,7 @@ effect the moment it is invoked.**
 |---|---|---|
 | `config` (with a setter flag) | local file | none |
 | `config` (no flags), `pat check`, `whoami` | no | — |
-| `raw` | **depends on `<METHOD>`** | none — `raw POST/PATCH/PUT/DELETE` writes immediately |
+| `raw` | **depends on `<METHOD>`**; `raw GET --out <file>` writes only that local file | none — `raw POST/PATCH/PUT/DELETE` writes immediately. `--out` is GET-only (other methods refused before the request); a binary response without `--out` exits 1 and prints nothing |
 | `create-repo` | **yes** | none |
 | `sprints`, `repo list|get|refs` | no | — |
 | `pr get|list|diff|comments|timeline|link|attachments` | no | — |
@@ -503,7 +503,7 @@ Flags are listed per command. `--json` always means "machine-readable on stdout"
 
 | Command | Notes |
 |---|---|
-| `raw <METHOD> <path\|url> [<json>\|@<file>]` | Any endpoint not yet wrapped. A `path` is appended to the org base; a full `https://` URL is used as-is. `api-version=7.1` is added unless already present. Body is inline JSON or `@file`. Shares auth, retry and profile selection with every other command. Content-Type is `application/json`, except a work item create or update (`POST …/_apis/wit/workitems/$Type` or `%24Type`, `PATCH …/_apis/wit/workitems/<id>`), which goes as `application/json-patch+json` — the only type Azure accepts there; `--content-type <t>` overrides either. **Writes if the method writes.** |
+| `raw <METHOD> <path\|url> [<json>\|@<file>] [--content-type <t>] [--out <file>]` | Any endpoint not yet wrapped. A `path` is appended to the org base; a full `https://` URL is used as-is. `api-version=7.1` is added unless already present. Body is inline JSON or `@file`. Shares auth, retry and profile selection with every other command. Content-Type is `application/json`, except a work item create or update (`POST …/_apis/wit/workitems/$Type` or `%24Type`, `PATCH …/_apis/wit/workitems/<id>`), which goes as `application/json-patch+json` — the only type Azure accepts there; `--content-type <t>` overrides either. JSON and text responses are printed; a binary one (`image/*`, `application/octet-stream`, zip, pdf, or no content-type with non-UTF-8 bytes) exits **1** with nothing on stdout, suggesting `--out` or `wi download`. `--out <file>` saves the bytes untouched through the binary path `wi download` uses (same retries, 401/203, `api-version`) and prints path, size and content-type only. **Writes if the method writes.** |
 
 > From Git Bash (MSYS) a leading-slash path is rewritten to a Windows path before Node
 > sees it. `raw` strips the Git root (`EXEPATH`) back off; when it cannot, it exits **1**

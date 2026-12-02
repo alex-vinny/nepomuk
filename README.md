@@ -256,12 +256,22 @@ Confirms the active profile's PAT works and prints the org plus every project it
 ### `raw` — Raw REST passthrough
 
 ```bash
-node index.js raw <METHOD> <path|url> [<json>|@<file>]
+node index.js raw <METHOD> <path|url> [<json>|@<file>] [--out <file>]
 node index.js raw GET "/Platform/_apis/git/repositories"
 node index.js raw PATCH "/Platform/_apis/git/repositories/<repo>" '{"defaultBranch":"refs/heads/main"}'
+node index.js raw GET "_apis/wit/attachments/<guid>?fileName=shot.png" --out ./shot.png   # binary: bytes to a file
 ```
 
 For any endpoint not yet wrapped. A `path` is appended to the org base (`https://dev.azure.com/<org>`); a full `https://` URL is used as-is. `api-version=7.1` is added unless the URL already has one. The body is inline JSON or `@file`. Auth, retry/backoff, and profile selection are shared with every other command.
+
+> **Binary responses.** JSON and text (`application/json`, `*+json`, `text/*`, XML) are printed as
+> before. Anything else — `image/*`, `application/octet-stream`, `application/zip`,
+> `application/pdf`, or no content-type with bytes that are not valid UTF-8 — would be corrupted by
+> printing it as text (every invalid byte becomes U+FFFD: a PNG starts `ef bf bd 50 4e 47` instead
+> of `89 50 4e 47`), so `raw` exits **1**, prints nothing on stdout and suggests `--out`.
+> `raw GET … --out <file>` writes the bytes untouched through the same binary path as
+> `wi download` (same retries, 401/203 handling and automatic `api-version`) and prints only the
+> path, size and content-type. `--out` is GET-only; any other method is refused before the request.
 
 > From Git Bash (MSYS), a leading-slash path like `/Platform/...` is rewritten to a Windows path (`C:/Program Files/Git/Platform/...`) before Node sees it. `raw` undoes that from the Git root (`EXEPATH`); when it cannot, it exits 1 before any request and says so, instead of sending `C:` to Azure (which answers 400 "potentially dangerous Request.Path value"). `wiki get --page` does the same. A full URL, a path without the leading slash, `MSYS_NO_PATHCONV=1` or PowerShell avoid the rewrite altogether.
 

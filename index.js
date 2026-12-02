@@ -51,7 +51,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { loadConfig, saveConfig, requirePat, parseUrl, patExpiry, warnIfExpiring, loadGeneratedBlocks } = require('./lib/config');
-const { request, validatePat } = require('./lib/api');
+const { request, requestBinary, validatePat } = require('./lib/api');
 const pr = require('./lib/pr');
 const wi = require('./lib/workitem');
 const { parseMentionSpecs, mentionedIds } = require('./lib/mentions');
@@ -3457,9 +3457,26 @@ function rawContentType(method, url, override) {
   return 'application/json';
 }
 
+// A response `raw` may print. Anything else (image/*, application/octet-stream, zip,
+// pdf…) is bytes: decoded as UTF-8 for printing, every invalid byte becomes U+FFFD and the
+// file is corrupt (a PNG starts ef bf bd 50 4e 47 instead of 89 50 4e 47). With no
+// content-type at all, the bytes decide: text only if they are valid UTF-8.
+function isTextContentType(contentType, buffer) {
+  const t = String(contentType || '').split(';')[0].trim().toLowerCase();
+  if (!t) return !buffer || Buffer.from(buffer.toString('utf8'), 'utf8').equals(buffer);
+  return /^text\//.test(t)
+    || /^application\/(json|xml|javascript|x-www-form-urlencoded|x-yaml|yaml)$/.test(t)
+    || /\+(json|xml)$/.test(t);
+}
+
 async function cmdRaw(method, apiPath, body, config, flags = {}) {
-  if (!method || method === true) die('Usage: raw <METHOD> <path|url> [json|@file]');
-  if (!apiPath || apiPath === true) die('Usage: raw <METHOD> <path|url> [json|@file]');
+  if (!method || method === true) die('Usage: raw <METHOD> <path|url> [json|@file] [--out <file>]');
+  if (!apiPath || apiPath === true) die('Usage: raw <METHOD> <path|url> [json|@file] [--out <file>]');
+  if (flags.out === true) die('--out needs a file path: raw GET <path|url> --out <file>');
+  const outFile = flags.out ? String(flags.out) : null;
+  if (outFile && String(method).toUpperCase() !== 'GET') {
+    die(`--out works only with GET (it saves the response bytes to a file); got raw ${String(method).toUpperCase()}.`);
+  }
   if (!/^https?:\/\//i.test(apiPath)) {
     try { apiPath = demangleMsysArg(apiPath, 'raw path'); } catch (e) { die(e.message); }
   }
@@ -3480,8 +3497,25 @@ async function cmdRaw(method, apiPath, body, config, flags = {}) {
     catch (e) { die(`Body is not valid JSON: ${e.message}`); }
   }
 
+  // --out: the bytes go to the file untouched, through the same binary path `wi download`
+  // uses (retries, 401/203 and the api-version above all still apply).
+  if (outFile) {
+    const { buffer, headers } = await requestBinary(url, { pat: config.pat });
+    fs.writeFileSync(outFile, buffer);
+    console.log(`Saved ${outFile} (${buffer.length} bytes, ${headers['content-type'] || 'no content-type'})`);
+    return;
+  }
+
   const contentType = rawContentType(m, url, flags['content-type']);
-  const data = await request(url, { method: m, pat: config.pat, body: payload, headers: { 'Content-Type': contentType } });
+  const { data, headers, buffer } = await request(url, {
+    method: m, pat: config.pat, body: payload, headers: { 'Content-Type': contentType }, returnResponse: true,
+  });
+  if (!isTextContentType(headers['content-type'], buffer)) {
+    die(`raw ${m}: the response is ${headers['content-type'] || 'binary (no content-type)'}, ${buffer.length} bytes — `
+      + 'printing it as text would corrupt it, so nothing was printed.\n'
+      + `  Save it with: azure-connector raw GET "${apiPath}" --out <file>\n`
+      + '  For a work item attachment: azure-connector wi download <wi-url|id> <n|name>');
+  }
   console.log(typeof data === 'string' ? data : JSON.stringify(data, null, 2));
 }
 
@@ -3834,7 +3868,9 @@ Usage:
   azure-connector config [--pat <token>] [--org <org>] [--project <p>] [--repo <r>] [--base-url <url>] [--pat-valid-to <YYYY-MM-DD>] [--pat-name "<name>"] [--pat-warn-days <n>]
   azure-connector pat check        # validate the PAT (connectionData) + show name/expiry/days-left
   azure-connector whoami [--profile <name>]                       # verify auth; print the org + visible projects
-  azure-connector raw <METHOD> <path|url> [<json>|@<file>] [--content-type <t>]   # raw REST call (path appended to the org base; api-version added; work item create/PATCH sent as json-patch+json)
+  azure-connector raw <METHOD> <path|url> [<json>|@<file>] [--content-type <t>] [--out <file>]   # raw REST call (path appended to the org base; api-version added; work item create/PATCH sent as json-patch+json)
+                                   # --out (GET only) saves the response bytes to <file> and prints path, size and type;
+                                   # without it a binary response (image/*, octet-stream, zip, pdf...) exits 1 and prints nothing
   azure-connector create-repo <name> [--project <p>]              # create an empty git repository
   azure-connector sprints <project> [--team <t>] [--filter <pattern>] [--depth <n>] [--current] [--json]   # iterations + their start/finish dates (alias: iterations)
 
@@ -4137,4 +4173,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, withWorkItemProject, normalizeAzureRepoPath, demangleMsysArg, unescapeDescription, needPrUrlOrId, needWorkItemUrlOrId, supportsJson, JSON_COMMANDS, rawContentType };
+module.exports = { parseArgs, withWorkItemProject, normalizeAzureRepoPath, demangleMsysArg, unescapeDescription, needPrUrlOrId, needWorkItemUrlOrId, supportsJson, JSON_COMMANDS, rawContentType, isTextContentType };
