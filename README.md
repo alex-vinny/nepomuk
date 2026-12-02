@@ -656,6 +656,13 @@ merge over it; `--force` accepts that.
 The completion is pinned to the head shown in the preview, so a push in between makes Azure
 refuse it. `--expect-head <sha>` checks the head before anything is sent.
 
+Azure refuses completion options longer than 4000 characters once JSON-encoded ("Completion
+options have exceeded the maximum encoded length"), and the default merge message carries the
+whole PR description. The preview prints the measured length; when the default message does not
+fit, the description is left out (title + work items) and a note says so. A `--message-file` that
+does not fit is never rewritten: the command refuses and asks for a shorter one. A `--bypass`
+reason counts toward the same limit.
+
 | Flag | Default | |
 |---|---|---|
 | `--strategy` | `noFastForward` | or `squash`, `rebase`, `rebaseMerge` |

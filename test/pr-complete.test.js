@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const {
   pendingPolicies, completionBlockers, defaultMergeMessage, buildCompletionBody,
+  shortMergeMessage, fitMergeMessage, MAX_COMPLETION_OPTIONS,
 } = require('../lib/pr');
 
 const evaluation = (status, isBlocking, type = 'Minimum number of reviewers', id = 1) => ({
@@ -86,4 +87,59 @@ test('buildCompletionBody: auto-complete sets no status', () => {
 test('buildCompletionBody: refuses an unknown strategy and bypass with auto', () => {
   assert.throws(() => buildCompletionBody({ prData: activePr(), strategy: 'ff' }), /Unknown merge strategy/);
   assert.throws(() => buildCompletionBody({ prData: activePr(), bypassReason: 'x', autoCompleteUserId: 'u1' }), /do not mix/);
+});
+
+// Azure refused a real completion with "Completion options have exceeded the maximum encoded
+// length (4138/4000)": a 3875-char description (with accents) in the default merge message.
+const longDescription = 'Descrição com acentuação. '.repeat(150).trim();
+
+test('shortMergeMessage: title and work items, no description', () => {
+  assert.strictEqual(shortMergeMessage(activePr({ description: longDescription }), [7]),
+    'Merged PR 42: Add the thing\n\nRelated work items: #7');
+  assert.strictEqual(shortMergeMessage(activePr(), []), 'Merged PR 42: Add the thing');
+});
+
+test('fitMergeMessage: a default message that fits is kept', () => {
+  const prData = activePr();
+  const message = defaultMergeMessage(prData, [7]);
+  const fit = fitMergeMessage({ prData, workItemIds: [7], message });
+  assert.strictEqual(fit.message, message);
+  assert.strictEqual(fit.dropped, false);
+  assert.strictEqual(fit.tooLong, false);
+  assert.ok(fit.length < MAX_COMPLETION_OPTIONS);
+});
+
+test('fitMergeMessage: a default message over the cap drops the description', () => {
+  const prData = activePr({ description: longDescription });
+  const message = defaultMergeMessage(prData, [7]);
+  assert.ok(message.length < MAX_COMPLETION_OPTIONS, 'the message alone fits: only the encoded options pass the cap');
+  const fit = fitMergeMessage({ prData, workItemIds: [7], message, options: { deleteSourceBranch: true } });
+  assert.strictEqual(fit.dropped, true);
+  assert.ok(fit.originalLength > MAX_COMPLETION_OPTIONS);
+  assert.strictEqual(fit.message, 'Merged PR 42: Add the thing\n\nRelated work items: #7');
+  assert.strictEqual(fit.tooLong, false);
+});
+
+test('fitMergeMessage: a message from a file is never rewritten, only flagged', () => {
+  const prData = activePr();
+  const message = 'x'.repeat(MAX_COMPLETION_OPTIONS);
+  const fit = fitMergeMessage({ prData, message, fromFile: true });
+  assert.strictEqual(fit.message, message);
+  assert.strictEqual(fit.dropped, false);
+  assert.strictEqual(fit.tooLong, true);
+});
+
+test('fitMergeMessage: the bypass reason counts toward the cap', () => {
+  const prData = activePr();
+  const message = 'x'.repeat(3800);
+  assert.strictEqual(fitMergeMessage({ prData, message, fromFile: true }).tooLong, false);
+  const fit = fitMergeMessage({ prData, message, fromFile: true, options: { bypassReason: 'r'.repeat(200) } });
+  assert.strictEqual(fit.tooLong, true);
+});
+
+test('fitMergeMessage: a newline counts as the two chars of its JSON escape', () => {
+  const prData = activePr();
+  const plain = fitMergeMessage({ prData, message: 'a'.repeat(10), fromFile: true }).length;
+  const lines = fitMergeMessage({ prData, message: 'a\n'.repeat(5), fromFile: true }).length;
+  assert.strictEqual(lines - plain, 5);
 });

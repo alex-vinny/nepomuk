@@ -644,11 +644,20 @@ async function cmdPrComplete(rawUrl, flags, config) {
     : null;
 
   let message = pr.defaultMergeMessage(data, workItemIds);
-  if (flags['message-file']) {
+  const fromFile = !!flags['message-file'];
+  if (fromFile) {
     try { message = require('fs').readFileSync(flags['message-file'], 'utf8').trim(); }
     catch (e) { die(`Could not read --message-file "${flags['message-file']}": ${e.message}`); }
     if (!message) die(`--message-file "${flags['message-file']}" is empty.`);
   }
+  const fit = pr.fitMergeMessage({
+    prData: data, workItemIds, message, fromFile,
+    options: {
+      strategy, deleteSourceBranch: !!flags['delete-source-branch'],
+      transitionWorkItems: !!flags['transition-work-items'], bypassReason,
+    },
+  });
+  message = fit.message;
 
   const head = data.lastMergeSourceCommit && data.lastMergeSourceCommit.commitId;
   const branch = (r) => String(r || '').replace(/^refs\/heads\//, '');
@@ -670,10 +679,20 @@ async function cmdPrComplete(rawUrl, flags, config) {
   if (bypassReason) console.log(`  BYPASS policies — reason: ${bypassReason}`);
   const firstLine = message.split(/\r?\n/)[0];
   console.log(`  merge message: ${firstLine}${message.length > firstLine.length ? ` (+${message.length - firstLine.length} chars)` : ''}`);
+  console.log(`  completion options: ${fit.length}/${pr.MAX_COMPLETION_OPTIONS} chars`);
+  if (fit.dropped) {
+    console.log(`  note: title + description + work items made the options ${fit.originalLength}/${pr.MAX_COMPLETION_OPTIONS} chars,`
+      + ' which Azure refuses; the description is left out of the merge message. Pass --message-file to write your own.');
+  }
 
   const blockers = pr.completionBlockers(data, {
     expectHead: flags['expect-head'], auto, bypass: !!bypassReason, force: !!flags.force,
   });
+  if (fit.tooLong) {
+    blockers.push(`the completion options are ${fit.length} chars and Azure refuses more than ${pr.MAX_COMPLETION_OPTIONS}`
+      + ` ("Completion options have exceeded the maximum encoded length"). `
+      + (fromFile ? 'Shorten the --message-file.' : 'Shorten the PR title or the --bypass reason, or pass a short --message-file.'));
+  }
   if (!auto && !bypassReason && pending && pending.length) {
     blockers.push(`${pending.length} blocking polic${pending.length === 1 ? 'y is' : 'ies are'} not approved. `
       + 'Wait for them, arm auto-complete with --auto, or skip them with --bypass "<reason>" if you are allowed to.');
