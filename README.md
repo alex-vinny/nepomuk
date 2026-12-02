@@ -958,8 +958,8 @@ node index.js wi set-field <wi-url> <fieldRef> --body-file <path> --allow-hidden
 > `src` becomes the attachment url with the project **name**. That is the form a field renders.
 > Relative paths resolve against the `--body-file` folder. `--dry-run` lists what would be
 > attached or reused and uploads nothing; `--verify` and the render guard see the final urls.
-> A comment is the opposite surface: there the picture travels as base64 (`wi comment`), because
-> a comment refuses attachment urls.
+> A comment takes the same attachment url with `wi comment --attach-images` (or base64 by default
+> for a Markdown body; see [Add a comment](#add-a-comment-to-a-work-item)).
 
 > **`--from-markdown` — author in Markdown, store field HTML.** Converts the body with the
 > **`field` profile**: no `style=` attribute anywhere and every pipe table rendered as a `<ul>`,
@@ -1081,7 +1081,19 @@ node index.js wi comment <wi-url> --body-file ./update.md
 node index.js wi comment <wi-url> --body-file ./root-cause.html --field Custom.RootCause  # route into a field instead
 node index.js wi comment <wi-url> --body-file ./update.html --as-comment                 # post even though fields exist
 node index.js wi comment <wi-url> --body-file ./update.md --mention creator,ana@example.com  # @mention people (they get notified)
+node index.js wi comment <wi-url> --body-file ./demo.html --html --attach-images          # local <img src="./shot.png"> attached to the item
 ```
+
+**Pictures.** A local picture in a Markdown body (`![alt](./shot.png)`) is inlined as base64 by
+default; base64 costs 4/3 of the file against the 65,536-character comment cap, so a few
+screenshots overflow it. With `--attach-images` (`wi comment` and `wi edit-comment`) each local
+picture, in HTML (`<img src="./shot.png">`) or in Markdown, is attached to the work item and its
+`src` points at the attachment, exactly as `wi set-field --attach-images` does: every file is
+checked before any upload, an attachment with the same name and bytes is reused (a re-run adds
+no copy), and a Markdown body is converted and sent as HTML. Without the flag an HTML body with a
+local `src` is refused. Measured on a live item: the attachment url is accepted in a comment with
+the project name, the project GUID or no project segment. `--attach-images` cannot be combined
+with `--field` (use `wi set-field --attach-images`).
 
 Work item comments require `--body-file` — Markdown, or HTML with `--html`. Inline text arguments are not supported.
 

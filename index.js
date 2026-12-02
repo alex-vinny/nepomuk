@@ -22,8 +22,8 @@
  *   pr thread-status <pr-url> <threadId> <status> [--yes] Set a thread's status (previews unless --yes)
  *   wi get      <wi-url>           Get work item data
  *   wi comments <wi-url>           List work item comments
- *   wi comment  <wi-url> --body-file <path> [--html|--markdown] [--field <ref>] [--as-comment] [--mention creator,assignee,<email>]  Add a comment, Markdown or HTML (--html) file (--mention notifies); if the WI has long-form custom fields, lists them and stops unless --field/--as-comment
- *   wi edit-comment <wi-url> <commentId> --body-file <path> [--html|--markdown] [--mention ...]   Edit a comment in place (Markdown or HTML (--html) file)
+ *   wi comment  <wi-url> --body-file <path> [--html|--markdown] [--attach-images] [--field <ref>] [--as-comment] [--mention creator,assignee,<email>]  Add a comment, Markdown or HTML (--html) file (--mention notifies); if the WI has long-form custom fields, lists them and stops unless --field/--as-comment
+ *   wi edit-comment <wi-url> <commentId> --body-file <path> [--html|--markdown] [--attach-images] [--mention ...]   Edit a comment in place (Markdown or HTML (--html) file)
  *   wi delete-comment <wi-url> <commentId>   Delete a work item comment (get id via `wi comments --ids`)
  *   wi set-state <wi-url> <state>  Change a work item's state (System.State)
  *   wi complete <wi-url> --hours <n> [--state "Done"] [--assignee <email>] [--no-preflight] [--dry-run]  Record the work; close only with --state (type fields checked, preflighted)
@@ -1988,13 +1988,13 @@ async function checkFormPlacement({ config, p, field, flags }) {
 //   preview  — the body with the urls the uploads will get (real length)
 //   commit() — uploads and links the new files, and returns the final body
 // Returns null when the body has no local image.
-async function planFieldImages({ content, bodyFile, flags, config, p }) {
+async function planFieldImages({ content, bodyFile, flags, config, p, surface = 'field' }) {
   const baseDir = (bodyFile && bodyFile !== true) ? path.dirname(path.resolve(bodyFile)) : process.cwd();
   const refs = wi.findLocalFieldImages(content, { baseDir });
   if (!refs.length) return null;
   if (!flags['attach-images']) {
     die(`The body points at ${refs.length} local image(s):\n${refs.map((r) => `  ${r.ref}`).join('\n')}\n`
-      + 'Azure cannot reach a file on this machine, so the field would show a broken picture. Nothing was written.\n'
+      + `Azure cannot reach a file on this machine, so the ${surface} would show a broken picture. Nothing was written.\n`
       + 'Re-run with --attach-images to attach them to the work item and reference them by url.');
   }
   let uploads;
@@ -2064,7 +2064,7 @@ async function planFieldImages({ content, bodyFile, flags, config, p }) {
           result = await wi.attachFile({ config, org: p.org, project, id: p.id, fileName: u.name, buffer: u.buffer });
         } catch (err) {
           const done = uploads.filter((x) => x.done).map((x) => x.name);
-          die(`${err.message}\nThe field was NOT written.`
+          die(`${err.message}\nThe ${surface} was NOT written.`
             + (done.length ? ` Already attached: ${done.join(', ')}; re-running reuses them.` : ''));
         }
         u.url = embed(result.url, u.name);
@@ -2166,6 +2166,27 @@ function commentText(body, flags) {
   return { text: inlineCommentImages(body.content, flags['body-file']), format: 'markdown' };
 }
 
+// --attach-images: each local picture of the body is attached to the item and its src points
+// at the attachment — the path `wi set-field --attach-images` takes (planFieldImages: checks
+// before any upload, same-bytes reuse, the item's attachment cap). Base64 is the default for
+// a Markdown body, and it hits the 65,536-character comment cap after a few screenshots.
+// A Markdown body is converted here so its ![alt](./x.png) is an <img> the planner can see;
+// from then on it is sent as HTML. Measured on a live item (2026-12-02): an attachment url
+// is accepted in a comment with the project name, the project GUID or no project segment.
+async function attachCommentImages(body, flags, config, p) {
+  if (!flags['attach-images']) return body;
+  const html = body.format === 'html' ? body.content : wi.markdownToHtml(body.content, { format: 'markdown' });
+  const images = await planFieldImages({ content: html, bodyFile: flags['body-file'], flags, config, p, surface: 'comment' });
+  if (!images) return body; // nothing local: sent exactly as without the flag
+  return { content: await images.commit(), format: 'html', attached: true };
+}
+
+// A write that fails after the pictures were attached leaves them on the item; say so.
+function noteAttachedImages(err, sent, p) {
+  if (sent.attached) err.message += `\nThe images were already attached to #${p.id}; re-running reuses them.`;
+  return err;
+}
+
 // A body the converter cannot read safely, refused before any request. `how` lists the
 // ways out for the command at hand (--html/--markdown, or dropping --from-markdown).
 function refuseBodyFormat(verdict, source, how) {
@@ -2220,11 +2241,12 @@ function readCommentBody(cmd, text, flags) {
       '  keep only what is inside <body>, or\n'
       + '  --html  store the page anyway, exactly as written');
   }
-  if (format === 'html') {
-    const local = wi.findLocalHtmlImages(content);
+  if (format === 'html' && !flags['attach-images']) {
+    const local = wi.findLocalFieldImages(content, { baseDir: path.dirname(path.resolve(flags['body-file'])) });
     if (local.length) {
-      die(`The HTML body points <img src> at local file(s): ${local.join(', ')}. Azure cannot read your disk, so the picture would be broken. Nothing was written.\n`
-        + '  Attach each file with `wi attach <wi> <file>` and use the url it prints as the src,\n'
+      die(`The HTML body points <img src> at local file(s): ${local.map((r) => r.ref).join(', ')}. Azure cannot read your disk, so the picture would be broken. Nothing was written.\n`
+        + '  --attach-images  attach each file to the work item and point the src at it\n'
+        + '  or attach by hand with `wi attach <wi> <file>` and use the url it prints as the src,\n'
         + '  or write the body in Markdown with ![alt](./file.png), which inlines the picture as base64.');
     }
   }
@@ -2251,6 +2273,9 @@ async function storedCommentIsHtml({ config, p, commentId, body, stored, verb })
 
 async function cmdWiComment(rawUrl, text, flags, config) {
   if (Array.isArray(flags.field)) die('wi comment takes one --field <ref> (the field the body goes into); it was given more than once.');
+  if (flags['attach-images'] && flags.field && flags.field !== true) {
+    die('--attach-images works on the comment only. For pictures in a field: wi set-field <wi> <field> --body-file <path> --attach-images');
+  }
   const body = readCommentBody('wi comment', text, flags);
   const { content } = body;
   const p = await withWorkItemProject(needWorkItemUrlOrId(rawUrl, config, flags), config, flags);
@@ -2290,8 +2315,14 @@ async function cmdWiComment(rawUrl, text, flags, config) {
 
   const mentions = await commentMentions(flags, p, config);
 
-  const result = await wi.addComment({ config, ...p, ...commentText(body, flags), mentions });
-  if (body.format === 'html' && !(await storedCommentIsHtml({ config, p, commentId: result.id, body, stored: result.text, verb: 'stored' }))) return;
+  const sent = await attachCommentImages(body, flags, config, p);
+  let result;
+  try {
+    result = await wi.addComment({ config, ...p, ...commentText(sent, flags), mentions });
+  } catch (err) {
+    throw noteAttachedImages(err, sent, p);
+  }
+  if (sent.format === 'html' && !(await storedCommentIsHtml({ config, p, commentId: result.id, body: sent, stored: result.text, verb: 'stored' }))) return;
   console.log(`Comment added. ID: ${result.id}, created: ${result.createdDate}`);
   await reportMentions(config, p, result.id, mentions);
 }
@@ -2331,8 +2362,14 @@ async function cmdWiEditComment(rawUrl, commentIdStr, text, flags, config) {
   const body = readCommentBody('wi edit-comment', text, flags);
   const p = await withWorkItemProject(needWorkItemUrlOrId(rawUrl, config, flags), config, flags);
   const mentions = await commentMentions(flags, p, config);
-  const result = await wi.editComment({ config, ...p, commentId, ...commentText(body, flags), mentions });
-  if (body.format === 'html' && !(await storedCommentIsHtml({ config, p, commentId, body, stored: result && result.text, verb: 'saved' }))) return;
+  const sent = await attachCommentImages(body, flags, config, p);
+  let result;
+  try {
+    result = await wi.editComment({ config, ...p, commentId, ...commentText(sent, flags), mentions });
+  } catch (err) {
+    throw noteAttachedImages(err, sent, p);
+  }
+  if (sent.format === 'html' && !(await storedCommentIsHtml({ config, p, commentId, body: sent, stored: result && result.text, verb: 'saved' }))) return;
   console.log(`Work item ${p.id} comment ${commentId} updated.`);
   await reportMentions(config, p, commentId, mentions);
 }
@@ -3948,8 +3985,11 @@ Usage:
   azure-connector wi field       <wi-url> <fieldRef>                       # print one field's raw value (e.g. for an edit round-trip)
   azure-connector wi set-field   <wi-url> <fieldRef> [--body-file <path>] [--attach-images] [--allow-empty] [--allow-hidden]   # set a field the item's form shows (hidden/absent long text refused)
   azure-connector wi comments    <wi-url> [--ids] [--raw]                  # --ids lists comment IDs (newest first); --raw dumps raw HTML
-  azure-connector wi comment     <wi-url> --body-file <path> [--html|--markdown] [--field <ref>] [--as-comment] [--mention creator,assignee,<email>]   # Markdown or HTML (--html) file; --mention adds real @mentions (notifies); if the WI has long-form custom fields (a "Root Cause" control, etc.) it lists them and stops; --field <ref> routes the body into that field, --as-comment posts anyway
-  azure-connector wi edit-comment <wi-url> <commentId> --body-file <path> [--html|--markdown] [--mention ...]   # Markdown or HTML (--html) file; inline text is not supported
+  azure-connector wi comment     <wi-url> --body-file <path> [--html|--markdown] [--attach-images] [--field <ref>] [--as-comment] [--mention creator,assignee,<email>]   # Markdown or HTML (--html) file; --mention adds real @mentions (notifies); if the WI has long-form custom fields (a "Root Cause" control, etc.) it lists them and stops; --field <ref> routes the body into that field, --as-comment posts anyway
+  azure-connector wi edit-comment <wi-url> <commentId> --body-file <path> [--html|--markdown] [--attach-images] [--mention ...]   # Markdown or HTML (--html) file; inline text is not supported
+                                   # --attach-images: each local picture (<img src="./x.png"> or ![](./x.png)) is attached to
+                                   # the item and the src points at it (a same-bytes attachment is reused); without it a Markdown
+                                   # picture is inlined as base64 and an HTML one is refused
                                    # --html stores the file as written; --markdown converts it; neither: a body that starts AND ends
                                    # with a tag (closing, void like <img>, or self-closing) is HTML, one that does not start with a tag
                                    # is Markdown, and one that starts with a tag but is not clean HTML is refused (pick a flag).
