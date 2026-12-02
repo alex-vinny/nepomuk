@@ -1093,7 +1093,11 @@ comments ignored at either end — and carries no Markdown (`##`, `- `, `1. `, `
 fences, `**bold**`, `[link](url)`) outside `<pre>`/`<code>`/`<style>`/`<script>` is HTML and stored as written; one
 that does not start with a tag is Markdown; one that starts with a tag but is neither (loose text
 at the end, `<b>x</b> and **y**`) is **refused before any write**, asking for `--html` or
-`--markdown`. An HTML body whose `<img src>` points at a local file is refused too (attach the
+`--markdown`. A whole HTML page (`<!DOCTYPE>`, `<html>` or `<head>` first) is refused too unless
+`--html`: measured on a live item, Azure drops `<!DOCTYPE>` and `<script>` from a comment but keeps
+`<head>` and `<style>` blocks as written, so the stored text is not the page a browser shows.
+`--from-markdown` on `wi set-field` and `wi create --body-field` reads the body the same way and
+refuses an ambiguous body or a whole page before any request (drop the flag to store HTML as written). An HTML body whose `<img src>` points at a local file is refused too (attach the
 file with `wi attach` and use its url, or write Markdown `![alt](./file.png)` to inline it as
 base64). After the write the stored comment is read back: if a body sent as HTML comes back with
 its tags escaped (`&lt;h2&gt;`), the command exits **1** and says so instead of reporting success.

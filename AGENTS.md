@@ -268,7 +268,7 @@ WI comment body format (`wi comment`, `wi edit-comment`):
 |---|---|
 | `--html` | stored as written, no heuristic (the `wi set-field` contract) |
 | `--markdown` | converted, even if it starts with a tag |
-| neither | classified: **HTML** if it starts with a tag and ends with a tag — closing, void (`<img>`, `<br>`) or self-closing — with HTML comments ignored at either end and no Markdown (`##`, `- `, `1. `, `\| \|` row, fence, `**bold**`, `[link](url)`) outside `<pre>`/`<code>`/`<style>`/`<script>`; **Markdown** if it does not start with a tag; otherwise **refused, exit 1, nothing written**, naming both flags |
+| neither | classified: **HTML** if it starts with a tag and ends with a tag — closing, void (`<img>`, `<br>`) or self-closing — with HTML comments ignored at either end and no Markdown (`##`, `- `, `1. `, `\| \|` row, fence, `**bold**`, `[link](url)`) outside `<pre>`/`<code>`/`<style>`/`<script>`; **Markdown** if it does not start with a tag; otherwise **refused, exit 1, nothing written**, naming both flags. A whole page (`<!DOCTYPE>`, `<html>`, `<head>` first) is refused too unless `--html`: Azure drops `<!DOCTYPE>` and `<script>` but keeps `<head>` and `<style>` as written (measured 2026-12-02) |
 
 `--html` with `--markdown` exits 1. An HTML body whose `<img src>` is a local path exits 1
 before any write (attach the file with `wi attach` and use its url, or use Markdown
@@ -277,6 +277,10 @@ if its tags came back escaped (`&lt;h2&gt;`), the command exits **1**, does not 
 "updated"/"added", and names the comment id and the `wi edit-comment … --html` that fixes it.
 HTML mixed into a Markdown body is escaped and renders as visible `&lt;tags&gt;`. The
 library function `markdownToHtml` (no CLI) treats an ambiguous body as Markdown.
+
+`--from-markdown` (`wi set-field`, `wi create --body-field`) applies the same reading: clean
+HTML passes as written, Markdown is converted, and an ambiguous body or a whole page exits
+**1** before any request (drop `--from-markdown` to store the body as HTML).
 
 ### 7.2 Two Markdown → HTML profiles
 

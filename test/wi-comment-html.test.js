@@ -16,7 +16,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
 
-const { markdownToHtml, classifyCommentBody, findEscapedTags, findLocalHtmlImages } = require('../lib/workitem');
+const { markdownToHtml, classifyCommentBody, findEscapedTags } = require('../lib/workitem');
 
 // ── classifyCommentBody / markdownToHtml auto-detection ─────────────────────
 
@@ -118,11 +118,19 @@ test('findEscapedTags: a stored body with the tags intact, or an escape the sour
   assert.deepStrictEqual(findEscapedTags('<h2>T</h2>', undefined), []);
 });
 
-// ── findLocalHtmlImages ─────────────────────────────────────────────────────
+// ── a whole HTML page ───────────────────────────────────────────────────────
 
-test('findLocalHtmlImages: lists <img src> that point at the disk, not at a url', () => {
-  const html = '<img src="./a.png"><img alt="x" src=\'b/c.jpg\'><img src="https://example.test/d.png"><img src="data:image/png;base64,AA=="><img src="//cdn.example.test/e.png">';
-  assert.deepStrictEqual(findLocalHtmlImages(html), ['./a.png', 'b/c.jpg']);
+test('classifyCommentBody: a whole page (<!DOCTYPE>, <html>, <head>) is "page", Markdown in the lib as before', () => {
+  for (const src of [
+    '<!DOCTYPE html>\n<html><body><p>a</p></body></html>',
+    '<!-- saved -->\n<!doctype html><html><body><p>a</p></body></html>',
+    '<html><head><title>x</title></head><body><p>a</p></body></html>',
+    '<head><style>p{}</style></head>\n<p>a</p>',
+  ]) {
+    assert.strictEqual(classifyCommentBody(src), 'page', src);
+    assert.match(markdownToHtml(src), /&lt;/, 'the lib keeps the old fallback');
+  }
+  assert.strictEqual(markdownToHtml('<!DOCTYPE html><html><body><p>a</p></body></html>', { format: 'html' }), '<!DOCTYPE html><html><body><p>a</p></body></html>');
 });
 
 // ── CLI against a fake Azure ────────────────────────────────────────────────

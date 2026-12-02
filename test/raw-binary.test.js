@@ -48,6 +48,18 @@ function fakeAzure() {
       res.writeHead(203, { 'Content-Type': 'text/html' });
       return res.end('<html>sign in</html>');
     }
+    if (/\/acme\/_apis\/plain\?/.test(req.url)) {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('olá, texto');
+    }
+    if (/\/acme\/_apis\/notype-bin\?/.test(req.url)) {
+      res.writeHead(200, {});
+      return res.end(PNG);
+    }
+    if (/\/acme\/_apis\/notype-text\?/.test(req.url)) {
+      res.writeHead(200, {});
+      return res.end('{"ok":true}');
+    }
     if (/\/acme\/_apis\/projects\?/.test(req.url)) {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       return res.end(JSON.stringify({ count: 1, value: [{ name: 'P' }] }));
@@ -139,5 +151,27 @@ test('raw --out with a method other than GET is refused before any request', wit
   const res = await cli(['raw', 'POST', '_apis/projects', '{}', '--out', path.join(dir, 'a.bin')]);
   assert.strictEqual(res.status, 1);
   assert.match(res.stderr, /--out.*GET/);
+  assert.strictEqual(state.requests.length, 0);
+}));
+
+test('raw GET: text/plain is printed as text', withFake(async ({ cli }) => {
+  const res = await cli(['raw', 'GET', '_apis/plain']);
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.strictEqual(res.stdout, 'olá, texto\n');
+}));
+
+test('raw GET: no content-type decides by the bytes (UTF-8 prints, binary is refused)', withFake(async ({ cli }) => {
+  const text = await cli(['raw', 'GET', '_apis/notype-text']);
+  assert.strictEqual(text.status, 0, text.stderr);
+  assert.match(text.stdout, /"ok": true/);
+  const bin = await cli(['raw', 'GET', '_apis/notype-bin']);
+  assert.strictEqual(bin.status, 1);
+  assert.strictEqual(bin.stdoutBytes.length, 0);
+}));
+
+test('raw GET --out with no path is refused before any request', withFake(async ({ cli, state }) => {
+  const res = await cli(['raw', 'GET', '_apis/projects', '--out']);
+  assert.strictEqual(res.status, 1);
+  assert.match(res.stderr, /--out needs a file path/);
   assert.strictEqual(state.requests.length, 0);
 }));

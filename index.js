@@ -1853,7 +1853,10 @@ async function cmdWiSetField(rawUrl, field, value, flags, config) {
   // it is kept literally, with asterisks and pipe rows visible on the board. The
   // 'field' profile drops inline styles and turns tables into lists, which is what
   // survives the form's sanitizer.
-  if (flags['from-markdown']) content = wi.markdownToFieldHtml(content);
+  if (flags['from-markdown']) {
+    checkFromMarkdownBody(content, flags['body-file'] ? `--body-file "${flags['body-file']}"` : 'The value');
+    content = wi.markdownToFieldHtml(content);
+  }
   const p = await withWorkItemProject(needWorkItemUrlOrId(rawUrl, config, flags), config, flags);
 
   // The field must be one the item's form shows. Azure accepts a write to a field the
@@ -2163,6 +2166,27 @@ function commentText(body, flags) {
   return { text: inlineCommentImages(body.content, flags['body-file']), format: 'markdown' };
 }
 
+// A body the converter cannot read safely, refused before any request. `how` lists the
+// ways out for the command at hand (--html/--markdown, or dropping --from-markdown).
+function refuseBodyFormat(verdict, source, how) {
+  const what = verdict === 'page'
+    ? 'is a whole HTML page (<!DOCTYPE>, <html> or <head>). Azure drops <!DOCTYPE> and <script> but keeps '
+      + '<head> and <style> blocks as written, so what is stored is not the page a browser shows'
+    : 'starts with an HTML tag but is not clean HTML (it ends in loose text, or mixes in Markdown such as '
+      + '## headings, - lists or **bold**)';
+  die(`${source} ${what}. Nothing was written.\n${how}`);
+}
+
+// --from-markdown converts; a body that is neither clean HTML nor Markdown would be
+// escaped into visible tags, and a whole page would be half-escaped. Refused instead.
+function checkFromMarkdownBody(content, source) {
+  const verdict = wi.classifyCommentBody(content);
+  if (verdict !== 'ambiguous' && verdict !== 'page') return;
+  refuseBodyFormat(verdict, source, verdict === 'page'
+    ? '  keep only what is inside <body>, or\n  run without --from-markdown to store the page as written'
+    : '  without --from-markdown  the body is stored as HTML, exactly as written\n  or rewrite it as plain Markdown');
+}
+
 // Read a comment body and decide how it is stored, before anything is written.
 //   --html      stored as written (the `wi set-field` contract: HTML in, HTML stored);
 //   --markdown  converted, even if it starts with a tag;
@@ -2185,12 +2209,16 @@ function readCommentBody(cmd, text, flags) {
   }
   if (!content.trim()) die('Comment body file is empty.');
 
-  let format = flags.html ? 'html' : flags.markdown ? 'markdown' : wi.classifyCommentBody(content);
+  const format = flags.html ? 'html' : flags.markdown ? 'markdown' : wi.classifyCommentBody(content);
   if (format === 'ambiguous') {
-    die(`--body-file "${flags['body-file']}" starts with an HTML tag but is not clean HTML `
-      + '(it ends in loose text, or mixes in Markdown such as ## headings, - lists or **bold**). Nothing was written.\n'
-      + '  --html      store it as HTML, exactly as written\n'
+    refuseBodyFormat(format, `--body-file "${flags['body-file']}"`,
+      '  --html      store it as HTML, exactly as written\n'
       + '  --markdown  convert it as Markdown (any tag in it is shown as text)');
+  }
+  if (format === 'page') {
+    refuseBodyFormat(format, `--body-file "${flags['body-file']}"`,
+      '  keep only what is inside <body>, or\n'
+      + '  --html  store the page anyway, exactly as written');
   }
   if (format === 'html') {
     const local = wi.findLocalHtmlImages(content);
@@ -2532,6 +2560,7 @@ async function cmdWiCreate(flags, config) {
     catch (e) { die(`Could not read --body-file "${flags['body-file']}": ${e.message}`); }
     // Same contract as set-field: the form renders HTML only, so markdown must be
     // converted rather than pasted in raw.
+    if (flags['from-markdown']) checkFromMarkdownBody(body, `--body-file "${flags['body-file']}"`);
     fields[bodyField] = flags['from-markdown'] ? wi.markdownToFieldHtml(body) : body;
   } else if (flags.desc && flags.desc !== true) {
     fields[bodyField] = flags.desc;
