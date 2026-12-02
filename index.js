@@ -22,8 +22,8 @@
  *   pr thread-status <pr-url> <threadId> <status> [--yes] Set a thread's status (previews unless --yes)
  *   wi get      <wi-url>           Get work item data
  *   wi comments <wi-url>           List work item comments
- *   wi comment  <wi-url> --body-file <path> [--field <ref>] [--as-comment] [--mention creator,assignee,<email>]  Add a comment (--mention notifies); if the WI has long-form custom fields, lists them and stops unless --field/--as-comment
- *   wi edit-comment <wi-url> <commentId> --body-file <path> [--mention ...]   Edit a comment in place (Markdown file)
+ *   wi comment  <wi-url> --body-file <path> [--html|--markdown] [--field <ref>] [--as-comment] [--mention creator,assignee,<email>]  Add a comment, Markdown or HTML (--html) file (--mention notifies); if the WI has long-form custom fields, lists them and stops unless --field/--as-comment
+ *   wi edit-comment <wi-url> <commentId> --body-file <path> [--html|--markdown] [--mention ...]   Edit a comment in place (Markdown or HTML (--html) file)
  *   wi delete-comment <wi-url> <commentId>   Delete a work item comment (get id via `wi comments --ids`)
  *   wi set-state <wi-url> <state>  Change a work item's state (System.State)
  *   wi complete <wi-url> --hours <n> [--state "Done"] [--assignee <email>] [--no-preflight] [--dry-run]  Record the work; close only with --state (type fields checked, preflighted)
@@ -168,7 +168,7 @@ const KNOWN_FLAGS = new Set([
   'against', 'batch', 'verify', 'no-strict-flags',
   'strategy', 'delete-source-branch', 'transition-work-items', 'message-file', 'bypass', 'auto',
   'allow-same-level', 'to', 'content-type', 'mention',
-  'wait', 'timeout', 'append', 'body-field',
+  'wait', 'timeout', 'append', 'body-field', 'html', 'markdown',
 ]);
 
 /**
@@ -2156,14 +2156,27 @@ function inlineCommentImages(content, bodyFilePath) {
   return markdown;
 }
 
-async function cmdWiComment(rawUrl, text, flags, config) {
-  if (Array.isArray(flags.field)) die('wi comment takes one --field <ref> (the field the body goes into); it was given more than once.');
+// What addComment/editComment receive: a Markdown body gets its local images inlined
+// first; an HTML body goes as written (its local <img src> was refused in readCommentBody).
+function commentText(body, flags) {
+  if (body.format === 'html') return { text: body.content, format: 'html' };
+  return { text: inlineCommentImages(body.content, flags['body-file']), format: 'markdown' };
+}
+
+// Read a comment body and decide how it is stored, before anything is written.
+//   --html      stored as written (the `wi set-field` contract: HTML in, HTML stored);
+//   --markdown  converted, even if it starts with a tag;
+//   neither     classified (wi.classifyCommentBody): HTML passes, Markdown converts, and a
+//               body that starts with a tag but is not clean HTML is refused — guessing
+//               wrong is what stored "&lt;h2&gt;" and said "updated".
+function readCommentBody(cmd, text, flags) {
   if (text && text !== true) {
-    die('Inline text is not supported for work item comments. Write the body to an HTML file and use --body-file <path>.');
+    die(`Inline text is not supported for ${cmd}. Write the body to a file (Markdown, or HTML with --html) and use --body-file <path>.`);
   }
-  if (!flags['body-file']) {
-    die('Missing --body-file <path>. Work item comments must be provided from an HTML file.');
+  if (!flags['body-file'] || flags['body-file'] === true) {
+    die(`Missing --body-file <path>. ${cmd} takes the body from a file: Markdown, or HTML with --html.`);
   }
+  if (flags.html && flags.markdown) die('--html and --markdown are mutually exclusive: pick the one the body file is written in.');
   let content;
   try {
     content = fs.readFileSync(flags['body-file'], 'utf8');
@@ -2171,6 +2184,47 @@ async function cmdWiComment(rawUrl, text, flags, config) {
     die(`Could not read --body-file "${flags['body-file']}": ${e.message}`);
   }
   if (!content.trim()) die('Comment body file is empty.');
+
+  let format = flags.html ? 'html' : flags.markdown ? 'markdown' : wi.classifyCommentBody(content);
+  if (format === 'ambiguous') {
+    die(`--body-file "${flags['body-file']}" starts with an HTML tag but is not clean HTML `
+      + '(it ends in loose text, or mixes in Markdown such as ## headings, - lists or **bold**). Nothing was written.\n'
+      + '  --html      store it as HTML, exactly as written\n'
+      + '  --markdown  convert it as Markdown (any tag in it is shown as text)');
+  }
+  if (format === 'html') {
+    const local = wi.findLocalHtmlImages(content);
+    if (local.length) {
+      die(`The HTML body points <img src> at local file(s): ${local.join(', ')}. Azure cannot read your disk, so the picture would be broken. Nothing was written.\n`
+        + '  Attach each file with `wi attach <wi> <file>` and use the url it prints as the src,\n'
+        + '  or write the body in Markdown with ![alt](./file.png), which inlines the picture as base64.');
+    }
+  }
+  return { content, format };
+}
+
+// After the write: a body sent as HTML must come back as HTML. If its tags come back
+// escaped, the comment shows its own markup, so the command fails instead of reporting
+// success. Returns true when the stored text is fine (or could not be read).
+async function storedCommentIsHtml({ config, p, commentId, body, stored, verb }) {
+  let text = stored;
+  if (typeof text !== 'string') {
+    const back = await wi.getComment({ config, ...p, commentId }).catch(() => null);
+    text = back && back.text;
+  }
+  const escaped = wi.findEscapedTags(body.content, text);
+  if (!escaped.length) return true;
+  console.error(`error: comment ${commentId} on #${p.id} was ${verb} with its HTML escaped `
+    + `(${escaped.map((t) => `&lt;${t}&gt;`).join(', ')}) — it shows the tags as text.\n`
+    + `Fix it in place: azure-connector wi edit-comment ${p.id} ${commentId} --body-file <path> --html`);
+  process.exitCode = 1;
+  return false;
+}
+
+async function cmdWiComment(rawUrl, text, flags, config) {
+  if (Array.isArray(flags.field)) die('wi comment takes one --field <ref> (the field the body goes into); it was given more than once.');
+  const body = readCommentBody('wi comment', text, flags);
+  const { content } = body;
   const p = await withWorkItemProject(needWorkItemUrlOrId(rawUrl, config, flags), config, flags);
 
   // One-shot routing: --field <ref> puts the body into a form field instead of
@@ -2179,9 +2233,9 @@ async function cmdWiComment(rawUrl, text, flags, config) {
     if (flags.mention) die('--mention works only on a comment; a form field does not notify anyone. Drop --field or --mention.');
     // A comment body is authored in Markdown; a field renders HTML. Routing one into
     // the other without converting is exactly how raw markdown ends up on the board.
-    const value = wi.markdownToFieldHtml(content);
+    const value = wi.markdownToFieldHtml(content, { format: body.format });
     const res = await wi.setField({ config, ...p, field: flags.field, value, force: flags.force });
-    console.log(`Work item ${p.id} field "${flags.field}" updated (rev ${res.rev}) — routed from --body-file, converted to field HTML.`);
+    console.log(`Work item ${p.id} field "${flags.field}" updated (rev ${res.rev}) — routed from --body-file, ${body.format === 'html' ? 'stored as HTML' : 'converted to field HTML'}.`);
     return;
   }
 
@@ -2208,7 +2262,8 @@ async function cmdWiComment(rawUrl, text, flags, config) {
 
   const mentions = await commentMentions(flags, p, config);
 
-  const result = await wi.addComment({ config, ...p, text: inlineCommentImages(content, flags['body-file']), mentions });
+  const result = await wi.addComment({ config, ...p, ...commentText(body, flags), mentions });
+  if (body.format === 'html' && !(await storedCommentIsHtml({ config, p, commentId: result.id, body, stored: result.text, verb: 'stored' }))) return;
   console.log(`Comment added. ID: ${result.id}, created: ${result.createdDate}`);
   await reportMentions(config, p, result.id, mentions);
 }
@@ -2245,22 +2300,11 @@ async function cmdWiEditComment(rawUrl, commentIdStr, text, flags, config) {
   if (!commentIdStr) die('Missing commentId argument. Run `wi comments --ids <wi-url|id>` to list comment IDs.');
   const commentId = parseInt(commentIdStr, 10);
   if (isNaN(commentId)) die(`Invalid commentId: ${commentIdStr}`);
-  if (text && text !== true) {
-    die('Inline text is not supported for work item comment edits. Write the body to an HTML file and use --body-file <path>.');
-  }
-  if (!flags['body-file']) {
-    die('Missing --body-file <path>. Work item comment edits must be provided from an HTML file.');
-  }
-  let content;
-  try {
-    content = fs.readFileSync(flags['body-file'], 'utf8');
-  } catch (e) {
-    die(`Could not read --body-file "${flags['body-file']}": ${e.message}`);
-  }
-  if (!content.trim()) die('Comment body file is empty.');
+  const body = readCommentBody('wi edit-comment', text, flags);
   const p = await withWorkItemProject(needWorkItemUrlOrId(rawUrl, config, flags), config, flags);
   const mentions = await commentMentions(flags, p, config);
-  await wi.editComment({ config, ...p, commentId, text: inlineCommentImages(content, flags['body-file']), mentions });
+  const result = await wi.editComment({ config, ...p, commentId, ...commentText(body, flags), mentions });
+  if (body.format === 'html' && !(await storedCommentIsHtml({ config, p, commentId, body, stored: result && result.text, verb: 'saved' }))) return;
   console.log(`Work item ${p.id} comment ${commentId} updated.`);
   await reportMentions(config, p, commentId, mentions);
 }
@@ -3839,8 +3883,12 @@ Usage:
   azure-connector wi field       <wi-url> <fieldRef>                       # print one field's raw value (e.g. for an edit round-trip)
   azure-connector wi set-field   <wi-url> <fieldRef> [--body-file <path>] [--attach-images] [--allow-empty] [--allow-hidden]   # set a field the item's form shows (hidden/absent long text refused)
   azure-connector wi comments    <wi-url> [--ids] [--raw]                  # --ids lists comment IDs (newest first); --raw dumps raw HTML
-  azure-connector wi comment     <wi-url> --body-file <path> [--field <ref>] [--as-comment] [--mention creator,assignee,<email>]   # --mention adds real @mentions (notifies); if the WI has long-form custom fields (a "Root Cause" control, etc.) it lists them and stops; --field <ref> routes the body into that field, --as-comment posts anyway
-  azure-connector wi edit-comment <wi-url> <commentId> --body-file <path> # Markdown file (converted to HTML); inline text is not supported
+  azure-connector wi comment     <wi-url> --body-file <path> [--html|--markdown] [--field <ref>] [--as-comment] [--mention creator,assignee,<email>]   # Markdown or HTML (--html) file; --mention adds real @mentions (notifies); if the WI has long-form custom fields (a "Root Cause" control, etc.) it lists them and stops; --field <ref> routes the body into that field, --as-comment posts anyway
+  azure-connector wi edit-comment <wi-url> <commentId> --body-file <path> [--html|--markdown] [--mention ...]   # Markdown or HTML (--html) file; inline text is not supported
+                                   # --html stores the file as written; --markdown converts it; neither: a body that starts AND ends
+                                   # with a tag (closing, void like <img>, or self-closing) is HTML, one that does not start with a tag
+                                   # is Markdown, and one that starts with a tag but is not clean HTML is refused (pick a flag).
+                                   # A body sent as HTML that comes back with its tags escaped exits 1 (the write happened; fix with --html).
   azure-connector wi delete-comment <wi-url> <commentId>    # delete a comment (get id via wi comments --ids)
   azure-connector wi set-state   <wi-url> "<state>" [--field <Ref>=<value>]... [--dry-run]   # e.g. "In Progress", "Done"; --field fills what the transition requires in the same PATCH
   azure-connector wi set-estimate <wi-url> <hours> [--no-preflight] [--dry-run]   # opens a task: OriginalEstimate + RemainingWork (never CompletedWork); type fields checked, preflighted

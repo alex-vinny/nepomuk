@@ -31,7 +31,7 @@ and do not let an edit on one side propagate to the other unless explicitly inte
 | Surface | Renders as | Write | Edit with |
 |---|---|---|---|
 | **WI long-form fields** (`System.Description`, `Microsoft.VSTS.TCM.ReproSteps`, any long-form `Custom.*`, …) | **HTML**, and a restricted subset: `style=` is stripped and `<table>` renders inconsistently | HTML — or Markdown with `--from-markdown`, which converts using the `field` profile | `wi set-field` |
-| **WI comments** | HTML (rendered by Azure) | **Markdown only** — this CLI runs the `--body-file` through a Markdown→HTML converter | `wi comment` / `wi edit-comment` |
+| **WI comments** | HTML (rendered by Azure) | Markdown (converted to HTML) **or** HTML with `--html` (stored as written); without a flag the body is classified, see below | `wi comment` / `wi edit-comment` |
 | **PR description** | **Markdown** | Markdown | `pr create` / `pr set-desc` |
 | **PR comments** | **Markdown** | Markdown | `pr comment` / `pr edit-comment` |
 
@@ -39,10 +39,12 @@ and do not let an edit on one side propagate to the other unless explicitly inte
   - **WI field** = write real **HTML** tags (`<strong>`, `<code>`, `<ul>`, `<pre>`, `<a href>`, `<br>`).
     Markdown written into an HTML field is stored literally and its special chars are escaped
     (e.g. `"` → `&quot;`, `**bold**` stays as asterisks) — it renders as raw text.
-  - **WI comment** = write **Markdown**. Raw HTML fed to `wi comment`/`wi edit-comment` is
+  - **WI comment** = **Markdown**, or **HTML with `--html`**. HTML mixed into a Markdown body is
     HTML-escaped by the converter and shows literally (`<strong>` → `&lt;strong&gt;`, and any
-    `&entity;` double-escapes to `&amp;entity;`) — the one exception is a body that is HTML from
-    its first tag to its last, which is passed through untouched.
+    `&entity;` double-escapes to `&amp;entity;`). A whole-HTML body is stored as written: pass
+    `--html`, or let the classifier recognise it (it starts and ends with a tag — `<img>` and
+    `<br>` at the end count — and has no Markdown outside `<pre>`/`<code>`). A body that starts
+    with a tag but is not clean HTML is refused until you pick `--html` or `--markdown`.
     Supported constructs: `##`/`###`/`####` headings, `**bold**`, `` `inline code` ``, `-` lists (nested by indentation — two spaces under `-`, three under `1.`),
     `1.` numbered lists, `>` block quotes, `---` rules, GFM pipe tables, and fenced code blocks
     (```` ``` ````) — the converter emits a proper `<pre><code>` block and drops the opening-fence
@@ -1064,14 +1066,27 @@ Lists all comments with author and date. Use `--ids` to get the real comment IDs
 #### Add a comment to a work item
 
 ```bash
-node index.js wi comment <wi-url> --body-file ./update.html
+node index.js wi comment <wi-url> --body-file ./update.html --html
 node index.js wi comment <wi-url> --body-file ./update.md
 node index.js wi comment <wi-url> --body-file ./root-cause.html --field Custom.RootCause  # route into a field instead
 node index.js wi comment <wi-url> --body-file ./update.html --as-comment                 # post even though fields exist
 node index.js wi comment <wi-url> --body-file ./update.md --mention creator,ana@example.com  # @mention people (they get notified)
 ```
 
-Work item comments require `--body-file`. Inline text arguments are not supported.
+Work item comments require `--body-file` — Markdown, or HTML with `--html`. Inline text arguments are not supported.
+
+A body is read one of three ways. `--html` stores the file as written (the same contract as
+`wi set-field`, which never converts unless told to); `--markdown` converts it even if it starts
+with a tag. With neither flag the body is classified: one that **starts** with a tag and **ends**
+with a tag — closing (`</ol>`), void (`<img ...>`, `<br>`) or self-closing (`<hr/>`), HTML
+comments ignored at either end — and carries no Markdown (`##`, `- `, `1. `, `| |` rows,
+fences, `**bold**`, `[link](url)`) outside `<pre>`/`<code>` is HTML and stored as written; one
+that does not start with a tag is Markdown; one that starts with a tag but is neither (loose text
+at the end, `<b>x</b> and **y**`) is **refused before any write**, asking for `--html` or
+`--markdown`. An HTML body whose `<img src>` points at a local file is refused too (attach the
+file with `wi attach` and use its url, or write Markdown `![alt](./file.png)` to inline it as
+base64). After the write the stored comment is read back: if a body sent as HTML comes back with
+its tags escaped (`&lt;h2&gt;`), the command exits **1** and says so instead of reporting success.
 
 ##### Mentioning people (`--mention`)
 
@@ -1204,7 +1219,7 @@ in any project and any process. If the layout can't be fetched, the check is ski
 blocking a legitimate comment. This makes the routing decision **tool-enforced and agent-agnostic**:
 every caller is confronted with the field options, instead of relying on remembering them.
 
-Azure DevOps renders WI comments as **HTML**. The tool accepts either an HTML file or a Markdown file; Markdown is converted to HTML automatically. For polished delivery notes, write HTML directly. For quick updates, Markdown is fine.
+Azure DevOps renders WI comments as **HTML**. The tool accepts either an HTML file (`--html`) or a Markdown file; Markdown is converted to HTML automatically. For polished delivery notes, write HTML directly and pass `--html`. For quick updates, Markdown is fine.
 
 ##### HTML formatting reference
 
@@ -1227,7 +1242,7 @@ Use these tags when writing HTML directly:
 
 If you pass a Markdown file via `--body-file`, it is converted to HTML automatically. The conversion supports headings, bold, inline code, fenced code blocks, lists and horizontal rules. It is intended for quick updates; for polished delivery notes, prefer writing HTML directly.
 
-> **Note:** Markdown files and inline Markdown are converted to HTML. Files that already contain HTML tags are detected and passed through unchanged (newlines are normalized).
+> **Note:** Markdown is converted to HTML. An HTML file passes through unchanged (newlines normalized) with `--html`, or without a flag when it starts and ends with a tag and has no Markdown in it; a body that starts with a tag but is not clean HTML is refused until you choose `--html` or `--markdown`.
 
 ---
 
@@ -1236,11 +1251,11 @@ If you pass a Markdown file via `--body-file`, it is converted to HTML automatic
 ```bash
 # find the comment id first
 node index.js wi comments <wi-url> --ids
-node index.js wi edit-comment <wi-url> <commentId> --body-file ./update.html
+node index.js wi edit-comment <wi-url> <commentId> --body-file ./update.html --html
 node index.js wi edit-comment <wi-url> <commentId> --body-file ./update.md
 ```
 
-Edits require `--body-file` with HTML or Markdown. Inline text arguments are not supported. Get `<commentId>` from `wi comments --ids`, and grab the current HTML with `wi comments --raw` so you can edit it minimally. Preserve the same HTML tags listed above.
+Edits require `--body-file` with Markdown, or HTML with `--html` (same rules and read-back check as `wi comment`). Inline text arguments are not supported. Get `<commentId>` from `wi comments --ids`, and grab the current HTML with `wi comments --raw` so you can edit it minimally. Preserve the same HTML tags listed above.
 
 ---
 

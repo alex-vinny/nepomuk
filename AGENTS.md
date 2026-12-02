@@ -218,8 +218,9 @@ effect the moment it is invoked.**
 | `wi set-field` | **yes** | `--dry-run`, `--verify`, and always-on guards: form placement (the field must be shown on the item's own form: hidden, or absent long text, is refused; `--allow-hidden` overrides), render (markup the form drops), configured generated-block markers kept intact (`generatedBlocks` in the config or `generated-blocks.json`), personal-data-shaped text (CPF, phone, e-mail; kind and count only). `--force` overrides |
 | `wi set-state` | **yes** | `--dry-run` + always-on rule preflight |
 | `wi complete` | **yes** | `--dry-run`; always-on hours guard of §8.10 (type fields + rule preflight, with or without `--state`); `--no-preflight` skips it |
-| `wi comment` | **yes** | field-routing gate (exit 2); `--mention` resolved before the write (unknown or ambiguous person = nothing posted), read back after (anchor dropped = exit 1) |
-| `wi edit-comment`, `wi delete-comment` | **yes** | none |
+| `wi comment` | **yes** | field-routing gate (exit 2); body format (§7.1: ambiguous body, `--html` + `--markdown`, or local `<img src>` in HTML = nothing posted); `--mention` resolved before the write (unknown or ambiguous person = nothing posted), read back after (anchor dropped = exit 1); an HTML body read back with escaped tags = exit 1 |
+| `wi edit-comment` | **yes** | body format as `wi comment` (nothing written on refusal); an HTML body read back with escaped tags = exit 1 |
+| `wi delete-comment` | **yes** | none |
 | `wi set-estimate` | **yes** | `--dry-run`; always-on hours guard of §8.10; `--no-preflight` skips it |
 | `wi link-pr` | **yes** | none |
 | `wi add-link` | **yes** | **requires `--yes`**; previews otherwise. Same-level hierarchy guard (§8.7) on `--type parent|child` |
@@ -251,7 +252,7 @@ URLs. They are independent artifacts: never reuse one body for the other.
 |---|---|---|
 | PR description | Markdown | `pr create --desc`/`--desc-file`, `pr set-desc` |
 | PR comment / reply | Markdown | `pr comment`, `pr reply`, `pr edit-comment` |
-| WI comment | Markdown (converted to HTML), or HTML passed through | `wi comment`, `wi edit-comment` |
+| WI comment | Markdown (converted to HTML), or HTML with `--html` (stored as written) | `wi comment`, `wi edit-comment` |
 | WI long-form field | **HTML** — or Markdown plus `--from-markdown` | `wi set-field` |
 
 **Rich text must come from a file.** `pr comment`, `pr reply`, `pr edit-comment`,
@@ -261,9 +262,21 @@ exceptions: `pr create --desc` / `pr set-desc` accept inline text and interpret 
 `\n`, `\t`, `\r`, `\\` escape sequences; and `wi set-field` takes an inline positional
 value, which is the right call for a short scalar.
 
-A body that is HTML from its first tag to its last is passed through the converter
-untouched. Anything else is treated as Markdown and HTML-escaped, so raw HTML mixed into
-prose renders as visible `&lt;tags&gt;`.
+WI comment body format (`wi comment`, `wi edit-comment`):
+
+| Flag | Body is |
+|---|---|
+| `--html` | stored as written, no heuristic (the `wi set-field` contract) |
+| `--markdown` | converted, even if it starts with a tag |
+| neither | classified: **HTML** if it starts with a tag and ends with a tag — closing, void (`<img>`, `<br>`) or self-closing — with HTML comments ignored at either end and no Markdown (`##`, `- `, `1. `, `\| \|` row, fence, `**bold**`, `[link](url)`) outside `<pre>`/`<code>`; **Markdown** if it does not start with a tag; otherwise **refused, exit 1, nothing written**, naming both flags |
+
+`--html` with `--markdown` exits 1. An HTML body whose `<img src>` is a local path exits 1
+before any write (attach the file with `wi attach` and use its url, or use Markdown
+`![alt](./f.png)`, which inlines base64). After the write, a body sent as HTML is read back;
+if its tags came back escaped (`&lt;h2&gt;`), the command exits **1**, does not print
+"updated"/"added", and names the comment id and the `wi edit-comment … --html` that fixes it.
+HTML mixed into a Markdown body is escaped and renders as visible `&lt;tags&gt;`. The
+library function `markdownToHtml` (no CLI) treats an ambiguous body as Markdown.
 
 ### 7.2 Two Markdown → HTML profiles
 
@@ -623,8 +636,8 @@ comment reading "Bob voted 10" is correctly ignored.
 | `wi set-field <url\|id> <fieldRef> ["<value>"]` | `--body-file`, `--from-markdown`, `--attach-images` (local `<img>` uploaded, linked and referenced by url; same-name identical file reused; refused without the flag), `--allow-empty`, `--allow-hidden`, `--verify`, `--against <file>`, `--force`, `--dry-run` | Inline scalar or file body. See §8.1–8.2 and §8.9 (the field must be shown on the item's form). `--allow-empty` is required to clear a field. **Writes.** |
 | `wi missing <url\|id>` | `--all`, `--type`, `--json` | Form layout joined to current values, so "which fields are unanswered?" is answerable at all. Reports `empty`, `placeholder` and `filled` separately — a lone `.`, `-` or `n/a` reads as filled everywhere else but says nothing. Defaults to custom long-form controls; `--all` covers every control on the form. |
 | `wi comments <url\|id>` | `--ids`, `--raw`, `--project` | Default view is rendered with `[1]`/`[2]` display indices. `--ids` lists the **real comment ids** needed to edit. `--raw` dumps the source HTML so an edit can be minimal. |
-| `wi comment <url\|id>` | `--body-file` (**required**), `--field <ref>`, `--as-comment` (alias `--force`) | See §7.3. A local image (`![alt](./shot.png)`, relative to the body file) is inlined as base64, and a body over **65,536** characters of HTML is refused — Azure would silently drop the excess. If Azure answers an error **after** storing the comment, the error names the stored id and says not to retry. The project comes from the item's Area path unless `--project` is passed. **Writes, exit 2 on the gate.** |
-| `wi edit-comment <url\|id> <commentId>` | `--body-file` (**required**) | Get the id from `wi comments --ids`. Same image inlining, length cap, stored-anyway check and Area-path project as `wi comment`. **Writes, no dry-run.** |
+| `wi comment <url\|id>` | `--body-file` (**required**), `--html` \| `--markdown`, `--field <ref>`, `--as-comment` (alias `--force`) | Body format: §7.1. See §7.3. A local image (`![alt](./shot.png)`, relative to the body file) is inlined as base64, and a body over **65,536** characters of HTML is refused — Azure would silently drop the excess. If Azure answers an error **after** storing the comment, the error names the stored id and says not to retry. The project comes from the item's Area path unless `--project` is passed. **Writes, exit 2 on the gate.** |
+| `wi edit-comment <url\|id> <commentId>` | `--body-file` (**required**), `--html` \| `--markdown` | Get the id from `wi comments --ids`. Same body format (§7.1), escaped-tag read-back, image inlining, length cap, stored-anyway check and Area-path project as `wi comment`. **Writes, no dry-run.** |
 | `wi delete-comment <url\|id> <commentId>` | — | Azure soft-deletes it. Project from the Area path, as above. **Writes, no dry-run.** |
 | `wi set-state <url\|id> "<state>"` | `--field <Ref>=<value>` (repeatable), `--no-preflight`, `--dry-run`, `--type` | See §8.6. **Writes.** |
 | `wi set-estimate <url\|id> <hours>` | `--no-preflight`, `--dry-run` | Writes `OriginalEstimate` **and** `RemainingWork` (the latter left out when the type has none; a type without `OriginalEstimate` is refused, §8.10). **Never touches `CompletedWork`**, despite the name. This is the *opening* move. `--dry-run` previews (honoured since 2026-10-30; before that it was accepted and ignored, and the estimate was written). **Writes.** |
