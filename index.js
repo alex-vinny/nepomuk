@@ -60,6 +60,7 @@ const relations = require('./lib/relations');
 const hierarchy = require('./lib/hierarchy');
 const fmt = require('./lib/format');
 const build = require('./lib/build');
+const pool = require('./lib/pool');
 // Suffixed: `repo` and `iteration` are already local variable names in several
 // handlers, and a shadowed module reference fails at call time, not at load.
 const iterationLib = require('./lib/iteration');
@@ -169,6 +170,7 @@ const KNOWN_FLAGS = new Set([
   'strategy', 'delete-source-branch', 'transition-work-items', 'message-file', 'bypass', 'auto',
   'allow-same-level', 'to', 'content-type', 'mention',
   'wait', 'timeout', 'append', 'body-field', 'html', 'markdown',
+  'stages', 'pool', 'builds',
 ]);
 
 /**
@@ -205,7 +207,7 @@ const JSON_COMMANDS = new Set([
   'repo list', 'repo get', 'repo refs',
   'pr get', 'pr list', 'pr comments', 'pr attachments', 'pr attach', 'pr timeline',
   'wi get', 'wi search', 'wi missing', 'wi relations', 'wi updates', 'wi history', 'wi attach',
-  'build list', 'build last',
+  'build list', 'build last', 'pool queue',
 ]);
 
 /** Pure: does `<group> [sub]` emit JSON under --json? Groups without subcommands match on the group. */
@@ -3473,6 +3475,93 @@ async function cmdBuildWait(buildIdArg, flags, config) {
   await waitAndReport(parseInt(buildIdArg, 10), flags, config, project, org, webBase);
 }
 
+// Cancel one or more builds. Write op: previews by default; --yes cancels.
+// --stages also cancels every stage that has not completed — even on a build that is
+// already "completed". A stage or job with a custom `condition:` that has no status
+// function (succeeded(), not(canceled()), always()...) is not cancelled with its build:
+// its jobs already in the pool queue keep being handed to agents, sometimes hours later.
+// Cancelling the stage itself is what stops them.
+async function cmdBuildCancel(idArgs, flags, config) {
+  const org = flags.org || config.org;
+  const project = needProject(flags, config);
+  let ids;
+  try { ids = build.parseBuildIds(idArgs); } catch (e) { die(`build cancel: ${e.message}`); }
+  if (!ids.length) die('Usage: build cancel <buildId>[,<buildId>...] --project <p> [--stages] [--yes]');
+  const withStages = !!flags.stages;
+
+  const plan = [];
+  for (const id of ids) {
+    const b = await build.getBuild(config, project, id, org);
+    const stages = withStages ? build.openStages(await build.getTimeline(config, project, id, org)) : [];
+    plan.push({ id, b, stages });
+  }
+
+  const line = ({ id, b, stages }) => {
+    const st = withStages ? `  open stages: ${stages.length ? stages.map((s) => `${s.identifier}(${s.state})`).join(', ') : '—'}` : '';
+    return `#${id}  ${b.buildNumber}  [${b.definition && b.definition.name}]  ${b.status}/${b.result || '-'}${st}`;
+  };
+
+  if (!flags.yes) {
+    console.log(`DRY RUN — nothing cancelled. Re-run with --yes to cancel${withStages ? ' the builds and their open stages' : ''}.\n`);
+    plan.forEach((p) => console.log(line(p)));
+    if (!withStages) console.log('\nTip: add --stages when a cancelled build keeps running jobs (stage with a custom condition).');
+    return;
+  }
+
+  let failed = 0;
+  for (const p of plan) {
+    console.log(line(p));
+    if (p.b.status !== 'completed') {
+      try {
+        const res = await build.cancelBuild(config, project, p.id, org);
+        console.log(`  build: ${res && res.status ? res.status : 'cancel requested'}`);
+      } catch (e) { failed++; console.log(`  build: FAILED ${String(e.message).split('\n')[0]}`); }
+    } else {
+      console.log('  build: already completed');
+    }
+    for (const s of p.stages) {
+      try {
+        await build.cancelStage(config, project, p.id, s.identifier, org);
+        console.log(`  stage ${s.identifier}: cancel requested`);
+      } catch (e) { failed++; console.log(`  stage ${s.identifier}: FAILED ${String(e.message).split('\n')[0]}`); }
+    }
+  }
+  if (failed) { process.stderr.write(`build cancel: ${failed} request(s) failed\n`); process.exitCode = 1; }
+}
+
+// Read-only view of an agent pool: jobs running (agent, since when) and the queue in
+// the order the pool hands jobs out, with position, pipeline and owning build. A job
+// whose build is already completed or cancelling is flagged "ghost".
+async function cmdPoolQueue(flags, config) {
+  const org = flags.org || config.org;
+  if (!org) die('No org configured. Pass --org, set AZURE_ORG, or configure a profile.');
+  let highlight = new Set();
+  if (flags.builds && flags.builds !== true) {
+    try { highlight = new Set(build.parseBuildIds([flags.builds])); } catch (e) { die(`pool queue --builds: ${e.message}`); }
+  }
+  const p = await pool.resolvePool(config, flagValue(flags.pool), org);
+  const jobs = await pool.listJobRequests(config, p.id, org);
+  const ownerStatus = await pool.ownerStatuses(config, jobs, org);
+  const { running, queued } = pool.summarizeQueue(jobs, { ownerStatus, highlight });
+
+  if (flags.json) {
+    console.log(JSON.stringify({ pool: { id: p.id, name: p.name, size: p.size }, running, queued }, null, 2));
+    return;
+  }
+  const tag = (r) => `${r.ghost ? '  GHOST (build ' + r.ownerStatus + ')' : ''}${r.mine ? '  <== yours' : ''}`;
+  console.log(`Pool "${p.name}" (id ${p.id}, ${p.size != null ? p.size + ' agents' : 'size ?'})`);
+  console.log(`\nRunning (${running.length}):`);
+  running.forEach((r) => console.log(`  ${r.agent || '?'}  since ${r.assignTime}  [${r.definition}]  build ${r.buildId}${tag(r)}`));
+  console.log(`\nQueued (${queued.length}), in the order the pool hands them out:`);
+  queued.forEach((r) => console.log(`  ${String(r.position).padStart(3)}  ${r.queueTime}  [${r.definition}]  build ${r.buildId}${tag(r)}`));
+  const ghosts = [...running, ...queued].filter((r) => r.ghost).length;
+  if (ghosts) console.log(`\n${ghosts} ghost job(s): their builds are already completed/cancelling. Stop them with: build cancel <ids> --project <p> --stages --yes`);
+  if (highlight.size) {
+    const mine = queued.filter((r) => r.mine);
+    console.log(mine.length ? `\nYour builds in the queue: ${mine.map((r) => `${r.buildId}@${r.position}`).join(', ')}` : '\nNone of --builds is waiting in this queue.');
+  }
+}
+
 async function waitAndReport(id, flags, config, project, org, webBase) {
   const minutes = flagValue(flags.timeout) != null ? Number(flags.timeout) : 60;
   if (!Number.isFinite(minutes) || minutes <= 0) die('--timeout takes a number of minutes greater than 0.');
@@ -4040,6 +4129,13 @@ Usage:
   azure-connector build queue --project <p> --definition <id|name> --branch <b> [--yes] [--wait] [--timeout <min>]  # queue a FRESH run of a pipeline on a branch (pipeline defaults)
                                    # needs no earlier build on the branch; previews by default, --yes to queue
   azure-connector build wait <buildId> --project <p> [--timeout <min>]   # wait until the build completes; exit 0 only on "succeeded" (default timeout 60 min)
+  azure-connector build cancel <buildId>[,<buildId>...] --project <p> [--stages] [--yes]   # cancel builds; previews by default, --yes to cancel
+                                   # --stages also cancels every stage not yet completed, even on a build already "completed":
+                                   # a stage/job whose custom condition has no status function (succeeded(), not(canceled()), always())
+                                   # is NOT cancelled with its build, and its jobs already queued in the pool keep running on agents
+  azure-connector pool queue [--pool <id|name>] [--builds <id,id>] [--json]   # read-only: jobs running (agent, since) and the queue in hand-out order
+                                   # default pool: "Azure Pipelines"; --builds marks the position of your builds; a job whose build is
+                                   # already completed/cancelling is flagged GHOST (stop it with build cancel --stages)
 
 
 Configuration (in priority order):
@@ -4227,7 +4323,14 @@ async function main() {
     if (sub === 'rerun') return cmdBuildRerun(arg1, flags, config);
     if (sub === 'queue') return cmdBuildQueue(flags, config);
     if (sub === 'wait')  return cmdBuildWait(arg1, flags, config);
-    die(`Unknown build subcommand: ${sub}. Try: build list | build last | build rerun | build queue | build wait`);
+    if (sub === 'cancel') return cmdBuildCancel(args.slice(2), flags, config);
+    die(`Unknown build subcommand: ${sub}. Try: build list | build last | build rerun | build queue | build wait | build cancel`);
+  }
+
+  if (group === 'pool') {
+    if (!sub) { printHelp(); die('Missing pool subcommand.'); }
+    if (sub === 'queue') return cmdPoolQueue(flags, config);
+    die(`Unknown pool subcommand: ${sub}. Try: pool queue`);
   }
 
   die(`Unknown command: ${group}. Run azure-connector --help for usage.`);

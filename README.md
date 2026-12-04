@@ -1822,7 +1822,7 @@ An undated node is normal, not an error: folders exist purely to group sprints a
 
 ### `build` — Pipeline build operations
 
-List, inspect, and **re-run** pipeline builds. Generic across every project pipeline: a
+List, inspect, **re-run** and **cancel** pipeline builds, and see an agent pool's queue. Generic across every project pipeline: a
 re-run replays the source build's runtime variables (`parameters`) and `templateParameters`
 verbatim — a pipeline **with** variables (e.g. `ui-customer`: `clientName`, `platformName`,
 `deployMode`…) is replayed with those exact values; a pipeline **without** variables just
@@ -1856,6 +1856,19 @@ node index.js build queue --project Platform --definition web-ui --branch releas
 
 # Wait for a build already queued (exit 0 only on "succeeded"; --timeout in minutes, default 60)
 node index.js build wait 40588 --project Platform --timeout 30
+
+# Cancel builds (previews by default; --yes cancels). --stages also cancels every stage not yet
+# completed, even on a build already "completed": a stage or job whose custom `condition:` has no
+# status function (succeeded(), not(canceled()), always()) is NOT cancelled with its build, and
+# the jobs it already queued keep being handed to agents.
+node index.js build cancel 40588,40590 --project Platform --stages
+node index.js build cancel 40588,40590 --project Platform --stages --yes
+
+# Read-only view of an agent pool: running jobs and the queue in hand-out order.
+# Default pool "Azure Pipelines"; --builds marks where your builds sit; jobs whose build is
+# already completed/cancelling are flagged GHOST.
+node index.js pool queue --builds 40588,40590
+node index.js pool queue --pool "Self-hosted Linux" --json
 ```
 
 Notes:

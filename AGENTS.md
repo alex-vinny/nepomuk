@@ -63,7 +63,7 @@ ERROR: --json is not supported by "pr diff" — nothing was run. ...
 - Exit **1**, and no request is made. The message lists every command that does emit JSON.
 - Commands that emit JSON: `sprints`, `create-repo`, `repo list|get|refs`,
   `pr get|list|comments|attachments|attach|timeline`, `wi get|search|missing|relations|updates|attach`,
-  `build list|last`. `JSON_COMMANDS` is the source of truth.
+  `build list|last`, `pool queue`. `JSON_COMMANDS` is the source of truth.
 - `--no-strict-flags` does not relax this one: there is no reading of "prose, but as JSON".
 
 ---
@@ -234,8 +234,10 @@ effect the moment it is invoked.**
 | `build rerun` | **yes — triggers CI** | **requires `--yes`**; previews otherwise |
 | `build queue` | **yes — triggers CI** | **requires `--yes`**; previews otherwise |
 | `build wait` | no | — |
+| `build cancel` | **yes — cancels builds/stages** | **requires `--yes`**; previews otherwise (state and, with `--stages`, the open stages) |
+| `pool queue` | no | — |
 
-`build rerun`, `build queue`, `wi create`, `wi create-task`, `wi create-tasks`, `wi add-link`, `wi relink`, `wi unlink`, `wi attach`,
+`build rerun`, `build queue`, `build cancel`, `wi create`, `wi create-task`, `wi create-tasks`, `wi add-link`, `wi relink`, `wi unlink`, `wi attach`,
 `wi detach`, `pr attach`, `pr complete`, `pr vote`, `pr thread-status` and `pr reply --batch` are the only commands that refuse to act without `--yes`. Do not assume that
 convention elsewhere.
 
@@ -829,6 +831,8 @@ silently dropped.
 | `build rerun [<buildId>]` | `--project` (**required**), `--branch`, `--definition`, `--repo`, `--yes` | Re-queues with the **same config**: replays the source build's `parameters` and `templateParameters` verbatim. A pipeline without variables simply re-queues with none. Without a `<buildId>` it resolves the latest build matching the filters, so the new run picks up the branch's current HEAD. `--branch` re-runs the same config on another ref. `--wait` follows the new build like `build wait`. **Previews unless `--yes`.** |
 | `build queue` | `--project` (**required**), `--definition <id\|name>` (**required**), `--branch` (**required**), `--yes`, `--wait`, `--timeout <min>` | Queues a **fresh** run of the pipeline on the branch with the pipeline's own defaults (the "Run pipeline" button). Needs no earlier build on that branch, which `build rerun` does. `--wait` follows it like `build wait`. **Previews unless `--yes`.** |
 | `build wait <buildId>` | `--project` (**required**), `--timeout <min>` (60) | Polls every 20 s until the build is `completed`; state changes go to stderr, the final summary to stdout. **Exit 0 only when the result is `succeeded`**; failed, partiallySucceeded, canceled or the timeout exit 1. |
+| `build cancel <buildId>[,<buildId>...]` | `--project` (**required**), `--stages`, `--yes` | Asks Azure to cancel each build (`status: cancelling`); a build already `completed` is left alone. `--stages` also cancels every stage of the timeline that is not `completed`, through the stages API, **even on a completed build**: a stage or job with a custom `condition:` that has no status function (`succeeded()`, `not(canceled())`, `always()`…) is not cancelled with its build, and the jobs it already put in the pool queue keep being handed to agents. A non-numeric id is refused before any request. Any failed request = exit 1. **Previews unless `--yes`.** |
+| `pool queue` | `--pool <id\|name>` (`Azure Pipelines`), `--builds <id,id>`, `--json` | Read-only. Jobs running (agent, since when) and the queue in the order the pool hands jobs out (queue time, compared as instants), with position, pipeline and owning build. The owning build is read through the job's project id (`scopeId`), so no `--project` is needed. A job whose build is already `completed` or `cancelling` is flagged **ghost**: stop it with `build cancel <ids> --stages --yes`. `--builds` marks where your builds sit. |
 
 `--branch` accepts a short name (`features/x`) or a full ref (`refs/heads/features/x`).
 
@@ -892,7 +896,7 @@ same numbers.
 ## 11. Operating rules for an autonomous caller
 
 1. **Check §6 before every call.** Most writes are not gated behind `--yes`, and most have
-   no `--dry-run`. Only `build rerun`, `build queue`, `wi create`, `wi create-task`, `wi create-tasks`, `wi attach`, `wi detach`,
+   no `--dry-run`. Only `build rerun`, `build queue`, `build cancel`, `wi create`, `wi create-task`, `wi create-tasks`, `wi attach`, `wi detach`,
    `pr attach`, `pr complete`, `pr vote`, `pr thread-status` and `pr reply --batch` refuse to act without confirmation.
 2. **Read the exit code, not the presence of stderr output.** Warnings, retries and notes
    all go to stderr on success.
