@@ -4162,7 +4162,8 @@ Flags on every command:
   without --yes; one that lists [--dry-run] writes unless you pass it.
 
 Configuration (in priority order):
-  1. Env vars: AZURE_PAT, AZURE_ORG, AZURE_PROJECT, AZURE_BASE_URL, AZURE_PROFILE, AZURE_PAT_VALID_TO, AZURE_PAT_NAME, AZURE_PAT_WARN_DAYS, AZURE_PREFLIGHT
+  1. Env vars: AZURE_PAT, AZURE_ORG, AZURE_PROJECT, AZURE_REPO, AZURE_BASE_URL, AZURE_PROFILE, AZURE_PAT_VALID_TO, AZURE_PAT_NAME, AZURE_PAT_WARN_DAYS, AZURE_PREFLIGHT
+     AZURE_MAX_RETRIES (default 3) retries 408/409/429/5xx and transient network errors; 0 turns retries off
   2. Config file: ~/.azure-connector.json  (override path with AZURE_CONFIG_FILE)
   3. Default baseUrl=https://dev.azure.com
 
