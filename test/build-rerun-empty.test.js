@@ -9,9 +9,9 @@ test('buildRerunPayload: drops blank template parameters, keeps the rest', () =>
   const p = buildRerunPayload({
     definition: { id: 1 },
     sourceBranch: 'refs/heads/x',
-    templateParameters: { modulos: '', shard: '', fixtureDiaria: 'true', maxFalhas: '-1', todos: 'False' },
+    templateParameters: { modules: '', shard: '', dailyFixture: 'true', maxFailures: '-1', all: 'False' },
   });
-  assert.deepStrictEqual(p.templateParameters, { fixtureDiaria: 'true', maxFalhas: '-1', todos: 'False' });
+  assert.deepStrictEqual(p.templateParameters, { dailyFixture: 'true', maxFailures: '-1', all: 'False' });
 });
 
 test('buildRerunPayload: only blank template parameters → omitted', () => {
