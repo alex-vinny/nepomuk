@@ -152,9 +152,46 @@ test('wi comment --html: a whole page goes as written when the caller insists', 
 
 test('wi comment --field --html: the field gets the HTML as written', withFake({}, async ({ cli, state, file }) => {
   const src = '<h2>T</h2>\n<p>a</p>\nloose';
-  const res = await cli('wi', 'comment', '7', '--field', 'Custom.Notes', '--html', '--body-file', file('b.html', src));
+  const res = await cli('wi', 'comment', '7', '--field', 'Custom.Notes', '--html', '--allow-hidden', '--body-file', file('b.html', src));
   assert.strictEqual(res.status, 0, res.stderr);
   assert.deepStrictEqual(state.fieldWrites, [{ field: 'Custom.Notes', value: src }]);
+}));
+
+test('wi comment --field: runs the form-placement check of wi set-field (unreadable form = nothing written)', withFake({}, async ({ cli, state, file }) => {
+  const res = await cli('wi', 'comment', '7', '--field', 'Custom.Notes', '--body-file', file('b.md', 'Root cause text.'));
+  assert.strictEqual(res.status, 1);
+  assert.match(res.stderr, /Could not read the form of #7 to check that "Custom\.Notes" is shown on it/);
+  assert.deepStrictEqual(state.fieldWrites, []);
+}));
+
+test('wi comment --field: personal-data-shaped text is refused like wi set-field; --dry-run writes nothing', withFake({}, async ({ cli, state, file }) => {
+  const pii = await cli('wi', 'comment', '7', '--field', 'Custom.Notes', '--allow-hidden',
+    '--body-file', file('p.md', 'Customer e-mail: someone@example.com'));
+  assert.strictEqual(pii.status, 1);
+  assert.match(pii.stderr, /real personal data does not go into a field/);
+  assert.doesNotMatch(pii.stderr, /someone@example\.com/, 'only kinds and counts are printed');
+  assert.deepStrictEqual(state.fieldWrites, []);
+
+  const dry = await cli('wi', 'comment', '7', '--field', 'Custom.Notes', '--allow-hidden', '--dry-run',
+    '--body-file', file('ok.md', 'Root cause text.'));
+  assert.strictEqual(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /DRY RUN — nothing written to #7\.\nWould set "Custom\.Notes" to \d+ char\(s\) \(converted to field HTML\)/);
+  assert.deepStrictEqual(state.fieldWrites, []);
+}));
+
+test('wi comment / wi edit-comment --dry-run: checks the body, posts nothing', withFake({}, async ({ cli, state, file }) => {
+  const body = file('c.md', '## Note\n\nAll **good**.');
+  const post = await cli('wi', 'comment', '7', '--as-comment', '--dry-run', '--body-file', body);
+  assert.strictEqual(post.status, 0, post.stderr);
+  assert.match(post.stdout, /DRY RUN — nothing posted on #7\./);
+  assert.match(post.stdout, /body: \d+ char\(s\) of HTML \(written as markdown\)/);
+  const edit = await cli('wi', 'edit-comment', '7', '55', '--dry-run', '--body-file', body);
+  assert.strictEqual(edit.status, 0, edit.stderr);
+  assert.match(edit.stdout, /DRY RUN — nothing changed in comment 55 on #7\./);
+  assert.deepStrictEqual(state.comments, []);
+  const huge = await cli('wi', 'comment', '7', '--as-comment', '--dry-run', '--body-file', file('big.md', 'x'.repeat(70000)));
+  assert.strictEqual(huge.status, 1);
+  assert.match(huge.stderr, /Azure keeps at most .*Nothing was written\./s);
 }));
 
 test('wi comment (Markdown, no flag): a local image is still inlined as base64', withFake({}, async ({ cli, state, file }) => {
