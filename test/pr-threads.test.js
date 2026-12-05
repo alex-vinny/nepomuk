@@ -397,10 +397,29 @@ test('pr reply / close-thread (CLI): a thread of this PR still works', () => wit
   const reply = await cli('pr', 'reply', '7', '12', '--body-file', body);
   assert.strictEqual(reply.status, 0, reply.stderr);
   assert.match(reply.stdout, /Reply posted in thread 12 \(comment id 2\)/);
-  const close = await cli('pr', 'close-thread', '7', '12');
+  const preview = await cli('pr', 'close-thread', '7', '12');
+  assert.strictEqual(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /status: active → closed/);
+  assert.match(preview.stdout, /DRY RUN — nothing was written/);
+  assert.strictEqual(state.threads[12].status, 'active');
+  const dry = await cli('pr', 'close-thread', '7', '12', '--yes', '--dry-run');
+  assert.match(dry.stdout, /DRY RUN/, '--dry-run wins over --yes');
+  const close = await cli('pr', 'close-thread', '7', '12', '--yes');
   assert.strictEqual(close.status, 0, close.stderr);
   assert.strictEqual(state.threads[12].status, 'closed');
   assert.deepStrictEqual(state.writes.map((w) => w.method), ['POST', 'PATCH']);
+  const i = state.requests.indexOf('PATCH /acme/P/_apis/git/repositories/R/pullRequests/7/threads/12');
+  assert.strictEqual(state.requests[i + 1], 'GET /acme/P/_apis/git/repositories/R/pullRequests/7/threads/12', 'read back after the close');
+  const again = await cli('pr', 'close-thread', '7', '12', '--yes');
+  assert.match(again.stdout, /already in that status — nothing to change/);
+  assert.strictEqual(state.writes.length, 2);
+}));
+
+test('pr thread-status (CLI): --dry-run wins over --yes', () => withFake(async ({ cli, state }) => {
+  const res = await cli('pr', 'thread-status', '7', '11', 'fixed', '--yes', '--dry-run');
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.match(res.stdout, /DRY RUN — nothing was written/);
+  assert.deepStrictEqual(state.writes, []);
 }));
 
 test('unknown flags still abort the new commands before any request',() => withFake(async ({ cli, state, file }) => {

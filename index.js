@@ -39,6 +39,12 @@ function die(msg) {
   process.exit(1);
 }
 
+// A gated write runs only with --yes and without --dry-run: --dry-run always wins, so a
+// preview that was asked for never turns into a write because --yes rode along.
+function writeConfirmed(flags) {
+  return Boolean(flags && flags.yes) && !(flags && flags['dry-run']);
+}
+
 // Azure repo paths look like "/SCH/Foo.cs". When this CLI is called from Git
 // Bash, the MSYS layer rewrites a leading-slash argument into a Windows path
 // before Node sees it (e.g. "/SCH/Foo.cs" -> "C:/Program Files/Git/SCH/Foo.cs"),
@@ -127,7 +133,7 @@ const KNOWN_FLAGS = new Set([
   'desc', 'desc-file', 'draft', 'dry-run', 'entered', 'estimate', 'expect-head', 'field',
   'fields', 'file', 'filter', 'force', 'from-markdown', 'full', 'h', 'help', 'hours', 'ids', 'iteration', 'json', 'line',
   'name', 'no-preflight', 'no-resolve', 'no-type', 'no-validate', 'no-wi', 'org', 'out', 'page', 'parent', 'pat',
-  'pat-name', 'pat-valid-to', 'pat-warn-days', 'patch', 'profile', 'project', 'raw', 'repo',
+  'pat-name', 'pat-valid-to', 'pat-warn-days', 'profile', 'project', 'raw', 'repo',
   'since', 'source', 'state', 'status', 'target', 'team', 'time-in-state', 'title',
   'title-contains', 'top', 'type', 'wi', 'wiki', 'wiql', 'work-items', 'yes', 'plan',
   'against', 'batch', 'verify', 'no-strict-flags',
@@ -136,6 +142,19 @@ const KNOWN_FLAGS = new Set([
   'wait', 'timeout', 'append', 'body-field', 'html', 'markdown',
   'stages', 'pool', 'builds',
 ]);
+
+// Flags one command accepts on top of KNOWN_FLAGS. `pr diff --patch` asked for the unified
+// diff before it became the default; it is still accepted there, and only there, so it can
+// never be silently ignored by another command.
+const COMMAND_FLAGS = {
+  'pr diff': ['patch'],
+};
+
+/** Pure: the flags `<group> [sub]` accepts. */
+function knownFlagsFor(group, sub) {
+  const extra = COMMAND_FLAGS[`${group} ${sub}`];
+  return extra ? new Set([...KNOWN_FLAGS, ...extra]) : KNOWN_FLAGS;
+}
 
 /**
  * Pure: unknown flags, each with a spelling suggestion when one is close.
@@ -190,8 +209,11 @@ function checkJsonSupported(flags, group, sub) {
 function checkUnknownFlags(flags, known = KNOWN_FLAGS) {
   const unknown = unknownFlags(flags, known);
   if (!unknown.length) return;
-  const lines = unknown.map(({ flag, suggestion }) =>
-    `  --${flag}${suggestion ? `   did you mean --${suggestion}?` : '   (no close match)'}`);
+  const lines = unknown.map(({ flag, suggestion }) => {
+    const owners = Object.keys(COMMAND_FLAGS).filter((cmd) => COMMAND_FLAGS[cmd].includes(flag));
+    if (owners.length) return `  --${flag}   accepted only by: ${owners.join(', ')}`;
+    return `  --${flag}${suggestion ? `   did you mean --${suggestion}?` : '   (no close match)'}`;
+  });
   if (flags['no-strict-flags']) {
     console.error(`warning: ignoring unknown flag(s):\n${lines.join('\n')}`);
     return;
@@ -558,7 +580,7 @@ async function cmdPrVote(rawUrl, voteArg, flags, config) {
     console.log('\nYour vote is already that — nothing to change.');
     return;
   }
-  if (!flags.yes) {
+  if (!writeConfirmed(flags)) {
     console.log('\nDRY RUN — nothing was written. Re-run with --yes to set the vote.');
     return;
   }
@@ -574,10 +596,37 @@ async function cmdPrVote(rawUrl, voteArg, flags, config) {
   console.log(`\nVoted ${vote} (${pr.voteLabel(vote)}) on PR #${p.prId} as ${me.user}.`);
 }
 
+/**
+ * `pr abandon` — previews the PR it would close unless --yes. A completed PR cannot be
+ * abandoned and an abandoned one is left alone; the status is read back after the write.
+ */
 async function cmdPrAbandon(rawUrl, config, flags = {}) {
   const p = needPrUrlOrId(rawUrl, config, flags);
+  const data = await pr.getPullRequest({ config, ...p });
+  const branch = (r) => String(r || '').replace(/^refs\/heads\//, '');
+  console.log(`PR #${p.prId}: ${data.title}`);
+  console.log(`  ${branch(data.sourceRefName)} → ${branch(data.targetRefName)}${data.isDraft ? ' · draft' : ''}`);
+  console.log(`  status: ${data.status} → abandoned`);
+
+  if (data.status === 'abandoned') {
+    console.log('\nThe PR is already abandoned — nothing to change.');
+    return;
+  }
+  if (data.status !== 'active') {
+    die(`PR #${p.prId} is ${data.status}; only an active PR can be abandoned. Nothing was written.`);
+  }
+  if (!writeConfirmed(flags)) {
+    console.log('\nDRY RUN — nothing was written. Re-run with --yes to abandon the PR.');
+    return;
+  }
+
   await pr.abandonPullRequest({ config, ...p });
-  console.log(`PR #${p.prId} abandoned. (Branches remain — delete them separately if needed.)`);
+  // Read it back: a 200 on the PATCH is not proof the PR is closed.
+  const after = await pr.getPullRequest({ config, ...p });
+  if (after.status !== 'abandoned') {
+    die(`Azure accepted the request but PR #${p.prId} shows status ${after.status}, not abandoned. Check it in the web UI.`);
+  }
+  console.log(`\nPR #${p.prId} abandoned. (Branches remain — delete them separately if needed.)`);
 }
 
 /**
@@ -665,7 +714,7 @@ async function cmdPrComplete(rawUrl, flags, config) {
   }
   if (blockers.length) die(`Cannot complete PR #${p.prId}:\n  - ${blockers.join('\n  - ')}`);
 
-  if (!flags.yes) {
+  if (!writeConfirmed(flags)) {
     console.log('\nDRY RUN — nothing was written. Re-run with --yes to ' + (auto ? 'arm auto-complete.' : 'complete.'));
     return;
   }
@@ -1128,7 +1177,7 @@ async function cmdPrDeleteThread(rawUrl, threadIdStr, flags, config) {
   if (!author.id || String(author.id).toLowerCase() !== String(me.id).toLowerCase()) {
     die(`Comment ${commentId} in thread ${threadId} was written by ${authorName}, not by you (${me.user}). `
       + 'delete-thread deletes only your own comments. To resolve the thread, use '
-      + `\`pr close-thread ${p.prId} ${threadId}\` or \`pr thread-status\`. Nothing was deleted.`);
+      + `\`pr close-thread ${p.prId} ${threadId} --yes\` or \`pr thread-status\`. Nothing was deleted.`);
   }
 
   const text = comment.content == null ? '' : String(comment.content);
@@ -1142,7 +1191,7 @@ async function cmdPrDeleteThread(rawUrl, threadIdStr, flags, config) {
   console.log(excerpt.split('\n').map((l) => `    ${l}`).join('\n'));
   console.log(`  status: ${current === null ? '(none)' : current}${close ? ' → closed' : ' (already closed)'}`);
 
-  if (!flags.yes || flags['dry-run']) {
+  if (!writeConfirmed(flags)) {
     console.log('\nDRY RUN — nothing was deleted. Re-run with --yes to delete the comment and close the thread.');
     return;
   }
@@ -1290,8 +1339,8 @@ async function setThreadStatusChecked({ config, p, threadId, status }) {
  * listing of the PR in the url (see requirePrThread); the status is read back after the write.
  * Replaces `raw PATCH .../threads/{id}`, which has neither check.
  */
-async function cmdPrThreadStatus(rawUrl, threadIdStr, statusArg, flags, config) {
-  const usage = `Usage: pr thread-status <pr-url|id> <threadId> <${pr.THREAD_STATUSES.join('|')}> [--yes]`;
+async function cmdPrThreadStatus(rawUrl, threadIdStr, statusArg, flags, config, { usage: ownUsage, verb = 'written' } = {}) {
+  const usage = ownUsage || `Usage: pr thread-status <pr-url|id> <threadId> <${pr.THREAD_STATUSES.join('|')}> [--yes]`;
   if (!threadIdStr || threadIdStr === true) die(`Missing threadId argument. ${usage}`);
   const threadId = parseInt(threadIdStr, 10);
   if (isNaN(threadId) || String(threadId) !== String(threadIdStr).trim()) die(`Invalid threadId: ${threadIdStr}`);
@@ -1300,7 +1349,7 @@ async function cmdPrThreadStatus(rawUrl, threadIdStr, statusArg, flags, config) 
   try { status = pr.parseThreadStatus(statusArg); } catch (e) { die(e.message); }
 
   const p = needPrUrlOrId(rawUrl, config, flags);
-  const thread = requirePrThread(await pr.getComments({ config, ...p }), threadId, p.prId, 'written');
+  const thread = requirePrThread(await pr.getComments({ config, ...p }), threadId, p.prId, verb);
   const current = thread.status == null ? null : thread.status;
   console.log(`PR #${p.prId} · thread ${threadId} (${threadWhere(thread)})`);
   console.log(`  status: ${current === null ? '(none)' : current} → ${status}`);
@@ -1309,7 +1358,7 @@ async function cmdPrThreadStatus(rawUrl, threadIdStr, statusArg, flags, config) 
     console.log('\nThe thread is already in that status — nothing to change.');
     return;
   }
-  if (!flags.yes) {
+  if (!writeConfirmed(flags)) {
     console.log('\nDRY RUN — nothing was written. Re-run with --yes to set the status.');
     return;
   }
@@ -1435,7 +1484,7 @@ async function cmdPrReplyBatch(rawUrl, threadIdStr, flags, config) {
   };
   // Several replies and status changes other people are notified of: like `pr vote`, the
   // batch writes only with --yes. --dry-run is kept as a name for the same preview.
-  if (flags['dry-run'] || !flags.yes) {
+  if (!writeConfirmed(flags)) {
     console.log(`DRY RUN — ${prepared.length} reply(ies) would be posted to PR #${p.prId}:`);
     for (const r of prepared) {
       console.log(`  ${r.label} thread ${r.threadId} (${r.where}) to comment ${r.parentCommentId}  (${r.content.length} chars)${statusNote(r)}`);
@@ -1474,14 +1523,12 @@ async function cmdPrReplyBatch(rawUrl, threadIdStr, flags, config) {
   console.log(`\n${done.length} reply(ies) posted to PR #${p.prId}.`);
 }
 
+// `pr close-thread` is `pr thread-status <pr> <thread> closed`: the same preview unless
+// --yes, the same check that the thread is on this PR, the same read-back after the write.
 async function cmdPrCloseThread(rawUrl, threadIdStr, config, flags = {}) {
-  if (!threadIdStr) die('Missing threadId argument.');
-  const threadId = parseInt(threadIdStr, 10);
-  if (isNaN(threadId)) die(`Invalid threadId: ${threadIdStr}`);
-  const p = needPrUrlOrId(rawUrl, config, flags);
-  requirePrThread(await pr.getComments({ config, ...p }), threadId, p.prId, 'closed');
-  await pr.updateThread({ config, ...p, threadId, status: 'closed' });
-  console.log(`Thread ${threadId} closed.`);
+  return cmdPrThreadStatus(rawUrl, threadIdStr, 'closed', flags, config, {
+    usage: 'Usage: pr close-thread <pr-url|id> <threadId> [--yes]', verb: 'closed',
+  });
 }
 
 // ── PR attachments ─────────────────────────────────────────────────────────
@@ -1552,13 +1599,13 @@ async function cmdPrAttach(rawUrl, filePath, flags, config) {
   const target = await lookupPrForAttach(config, p, fileName);
   const taken = target.existing.some((a) => String(a.displayName || '').toLowerCase() === String(fileName).toLowerCase());
   // The hash is only needed to compare against a file of the same name.
-  const buffer = (flags.yes || taken) ? fs.readFileSync(filePath) : null;
+  const buffer = (writeConfirmed(flags) || taken) ? fs.readFileSync(filePath) : null;
   const sha1 = buffer ? pr.sha1Hex(buffer) : undefined;
   const check = pr.checkPrAttachment({ fileName, size: stat.size, sha1, existing: target.existing });
   if (!check.ok) die(check.message);
 
   const status = target.data.status;
-  if (!flags.yes) {
+  if (!writeConfirmed(flags)) {
     console.log('DRY RUN — nothing uploaded. Re-run with --yes to attach.\n');
     console.log(JSON.stringify({
       pullRequest: p.prId,
@@ -1742,6 +1789,22 @@ async function cmdPrCreate(rawUrl, flags, config) {
   }
 
   const isDraft = !!flags.draft;
+  const ids = (flags['work-items'] && flags['work-items'] !== true)
+    ? String(flags['work-items']).split(',').map((s) => s.trim()).filter(Boolean)
+    : [];
+  const badIds = ids.filter((wid) => !/^\d+$/.test(wid));
+  if (badIds.length) die(`--work-items takes numeric ids separated by commas; got ${badIds.join(', ')}. Nothing was created.`);
+
+  // pr create writes without --yes (callers print it as a ready-to-run line); --dry-run
+  // shows what would be created after every local check above.
+  if (flags['dry-run']) {
+    console.log(`DRY RUN — nothing was created. Would open in ${project}/${repo}:`);
+    console.log(`  ${source} → ${target}${isDraft ? ' (draft)' : ''}`);
+    console.log(`  title: ${flags.title}`);
+    console.log(`  description: ${description.length} char(s)`);
+    if (ids.length) console.log(`  link work item(s): ${ids.map((w) => `#${w}`).join(', ')}`);
+    return;
+  }
 
   const created = await pr.createPullRequest({ config, org, project, repo, sourceRef: source, targetRef: target, title: flags.title, description, isDraft });
   const prId = created.pullRequestId;
@@ -1749,18 +1812,22 @@ async function cmdPrCreate(rawUrl, flags, config) {
   console.log(`PR created: #${prId}${isDraft ? ' (draft)' : ''}`);
   console.log(`URL: ${webUrl}`);
 
-  if (flags['work-items'] && flags['work-items'] !== true) {
-    const ids = String(flags['work-items']).split(',').map((s) => s.trim()).filter(Boolean);
-    const projectId = created.repository?.project?.id;
-    const repoId = created.repository?.id;
-    for (const wid of ids) {
-      try {
-        await wi.linkPullRequest({ config, org, id: parseInt(wid, 10), projectId, repoId, prId });
-        console.log(`Linked work item #${wid}.`);
-      } catch (e) {
-        console.warn(`Could not link work item #${wid}: ${e.message}`);
-      }
+  const projectId = created.repository?.project?.id;
+  const repoId = created.repository?.id;
+  const failed = [];
+  for (const wid of ids) {
+    try {
+      await wi.linkPullRequest({ config, org, id: parseInt(wid, 10), projectId, repoId, prId });
+      console.log(`Linked work item #${wid}.`);
+    } catch (e) {
+      failed.push(wid);
+      console.error(`Could not link work item #${wid}: ${e.message}`);
     }
+  }
+  // A link that failed is not a success: the PR exists, so say how to finish instead of exiting 0.
+  if (failed.length) {
+    die(`PR #${prId} was created, but ${failed.length} work item link(s) failed. Link them with `
+      + `${failed.map((w) => `\`wi link-pr ${w} ${prId} --yes\``).join(', ')}.`);
   }
 }
 
@@ -1883,6 +1950,47 @@ async function cmdWiSetField(rawUrl, field, value, flags, config) {
   const images = await planFieldImages({ content, bodyFile: flags['body-file'], flags, config, p });
   if (images) content = images.preview;
 
+  await checkFieldContent({ config, p, field, content, flags });
+
+  if (flags['dry-run']) {
+    console.log(`DRY RUN — nothing written to #${p.id}.`);
+    console.log(`Would set "${field}" to ${content.length} char(s).`);
+    if (images) {
+      for (const u of images.uploads) {
+        console.log(`  image ${u.action === 'reuse' ? 'reuses attachment' : 'would be attached as'} "${u.name}" (${u.bytes} bytes)`);
+      }
+    }
+    return;
+  }
+  if (images) content = await images.commit();
+  let res;
+  try {
+    res = await wi.setField({ config, ...p, field, value: content, force: flags.force });
+  } catch (err) {
+    if (images && images.uploads.some((u) => u.done)) {
+      err.message += `\nThe images were already attached to #${p.id}; re-running reuses them.`;
+    }
+    throw err;
+  }
+  console.log(`Work item ${p.id} field "${field}" updated (rev ${res.rev}).`);
+  reportFieldPlacement(placement, p);
+}
+
+function reportFieldPlacement(placement, p) {
+  if (placement && placement.status === 'visible') {
+    const c = placement.control;
+    console.log(`  shown on the form: ${c.page === '(header)' ? 'header' : `"${c.page}"${c.group ? ` › "${c.group}"` : ''}`}${c.label ? ` (label "${c.label}")` : ''}`);
+  }
+  if (p.org && p.project) console.log(`  ${links.azureUrl({ org: p.org, project: p.project, kind: 'wi', id: p.id })}`);
+}
+
+/**
+ * The content checks every write into a field runs (`wi set-field`, `wi comment --field`),
+ * in this order, each one refusing with exit 1 before anything is written:
+ * --verify / --against, the configured generated blocks, personal-data-shaped text, and
+ * the render guard. --force overrides each of them.
+ */
+async function checkFieldContent({ config, p, field, content, flags }) {
   // --verify: refuse a rewrite that silently drops a fact, or that carries markup
   // the work-item form will not render. Compared against the live value by default,
   // or an offline baseline with --against (for a report or wiki page).
@@ -1922,33 +2030,6 @@ async function cmdWiSetField(rawUrl, field, value, flags, config) {
   // Run the render guard before the dry-run print too, so a preview that says "would
   // set" is a preview of a write that would actually succeed.
   wi.assertRenderableFieldValue(field, content, { force: flags.force });
-
-  if (flags['dry-run']) {
-    console.log(`DRY RUN — nothing written to #${p.id}.`);
-    console.log(`Would set "${field}" to ${content.length} char(s).`);
-    if (images) {
-      for (const u of images.uploads) {
-        console.log(`  image ${u.action === 'reuse' ? 'reuses attachment' : 'would be attached as'} "${u.name}" (${u.bytes} bytes)`);
-      }
-    }
-    return;
-  }
-  if (images) content = await images.commit();
-  let res;
-  try {
-    res = await wi.setField({ config, ...p, field, value: content, force: flags.force });
-  } catch (err) {
-    if (images && images.uploads.some((u) => u.done)) {
-      err.message += `\nThe images were already attached to #${p.id}; re-running reuses them.`;
-    }
-    throw err;
-  }
-  console.log(`Work item ${p.id} field "${field}" updated (rev ${res.rev}).`);
-  if (placement && placement.status === 'visible') {
-    const c = placement.control;
-    console.log(`  shown on the form: ${c.page === '(header)' ? 'header' : `"${c.page}"${c.group ? ` › "${c.group}"` : ''}`}${c.label ? ` (label "${c.label}")` : ''}`);
-  }
-  if (p.org && p.project) console.log(`  ${links.azureUrl({ org: p.org, project: p.project, kind: 'wi', id: p.id })}`);
 }
 
 /**
@@ -2193,6 +2274,30 @@ async function attachCommentImages(body, flags, config, p) {
   return { content: await images.commit(), format: 'html', attached: true };
 }
 
+// --dry-run on `wi comment` / `wi edit-comment`. Runs after every check the write runs
+// (body format, the field-routing gate, mentions resolved); pictures are planned without
+// uploading, and the converted body is held to Azure's comment cap. Nothing is written.
+async function previewWiComment({ what, body, flags, config, p, mentions }) {
+  let sent = body;
+  let images = null;
+  if (flags['attach-images']) {
+    const html = body.format === 'html' ? body.content : wi.markdownToHtml(body.content, { format: 'markdown' });
+    images = await planFieldImages({ content: html, bodyFile: flags['body-file'], flags, config, p, surface: 'comment' });
+    if (images) sent = { content: images.preview, format: 'html' };
+  }
+  const { text, format } = commentText(sent, flags);
+  const html = wi.markdownToHtml(text, { format });
+  try { wi.assertCommentLength(html); } catch (e) { die(`${e.message}\nNothing was written.`); }
+  console.log(`DRY RUN — nothing ${what} on #${p.id}.`);
+  console.log(`  body: ${html.length} char(s) of HTML (written as ${body.format})`);
+  if (mentions.length) console.log(`  mentions: ${mentions.map((m) => `${m.displayName} (${m.source})`).join(', ')}`);
+  if (images) {
+    for (const u of images.uploads) {
+      console.log(`  image ${u.action === 'reuse' ? 'reuses attachment' : 'would be attached as'} "${u.name}" (${u.bytes} bytes)`);
+    }
+  }
+}
+
 // A write that fails after the pictures were attached leaves them on the item; say so.
 function noteAttachedImages(err, sent, p) {
   if (sent.attached) err.message += `\nThe images were already attached to #${p.id}; re-running reuses them.`;
@@ -2299,8 +2404,18 @@ async function cmdWiComment(rawUrl, text, flags, config) {
     // A comment body is authored in Markdown; a field renders HTML. Routing one into
     // the other without converting is exactly how raw markdown ends up on the board.
     const value = wi.markdownToFieldHtml(content, { format: body.format });
+    // The same checks as `wi set-field`: the field must be shown on the item's form, and
+    // the content passes the generated-block, personal-data and render guards.
+    const placement = await checkFormPlacement({ config, p, field: flags.field, flags });
+    await checkFieldContent({ config, p, field: flags.field, content: value, flags });
+    if (flags['dry-run']) {
+      console.log(`DRY RUN — nothing written to #${p.id}.`);
+      console.log(`Would set "${flags.field}" to ${value.length} char(s) (${body.format === 'html' ? 'HTML as written' : 'converted to field HTML'}).`);
+      return;
+    }
     const res = await wi.setField({ config, ...p, field: flags.field, value, force: flags.force });
     console.log(`Work item ${p.id} field "${flags.field}" updated (rev ${res.rev}) — routed from --body-file, ${body.format === 'html' ? 'stored as HTML' : 'converted to field HTML'}.`);
+    reportFieldPlacement(placement, p);
     return;
   }
 
@@ -2326,6 +2441,7 @@ async function cmdWiComment(rawUrl, text, flags, config) {
   }
 
   const mentions = await commentMentions(flags, p, config);
+  if (flags['dry-run']) return previewWiComment({ what: 'posted', body, flags, config, p, mentions });
 
   const sent = await attachCommentImages(body, flags, config, p);
   let result;
@@ -2374,6 +2490,7 @@ async function cmdWiEditComment(rawUrl, commentIdStr, text, flags, config) {
   const body = readCommentBody('wi edit-comment', text, flags);
   const p = await withWorkItemProject(needWorkItemUrlOrId(rawUrl, config, flags), config, flags);
   const mentions = await commentMentions(flags, p, config);
+  if (flags['dry-run']) return previewWiComment({ what: `changed in comment ${commentId}`, body, flags, config, p, mentions });
   const sent = await attachCommentImages(body, flags, config, p);
   let result;
   try {
@@ -2391,8 +2508,40 @@ async function cmdWiDeleteComment(rawUrl, commentIdStr, config, flags) {
   const commentId = parseInt(commentIdStr, 10);
   if (isNaN(commentId)) die(`Invalid commentId: ${commentIdStr}`);
   const p = await withWorkItemProject(needWorkItemUrlOrId(rawUrl, config, flags), config, flags);
-  await wi.deleteComment({ config, ...p, commentId });
-  console.log(`Work item ${p.id} comment ${commentId} deleted.`);
+
+  // Read the comment first: the preview shows what goes, and only the PAT identity's own
+  // comment is deleted (Azure soft-deletes it and clears its text, so another person's
+  // words would be lost to everyone).
+  let comment;
+  try {
+    comment = await wi.getComment({ config, ...p, commentId });
+  } catch (e) {
+    die(`Comment ${commentId} is not on work item ${p.id} (${e.message}). `
+      + 'List the ids with `wi comments --ids`. Nothing was deleted.');
+  }
+  if (!comment || comment.isDeleted) die(`Comment ${commentId} on work item ${p.id} is already deleted. Nothing was deleted.`);
+  const me = await validatePat(config);
+  const author = comment.createdBy || {};
+  const authorName = author.displayName || author.uniqueName || author.id || '(unknown)';
+  if (!author.id || String(author.id).toLowerCase() !== String(me.id).toLowerCase()) {
+    die(`Comment ${commentId} on work item ${p.id} was written by ${authorName}, not by you (${me.user}). `
+      + 'wi delete-comment deletes only your own comments. Nothing was deleted.');
+  }
+  const text = fmt.stripHtml(comment.text || '');
+  const excerpt = text.length > 300 ? `${text.slice(0, 300)}…` : text;
+  console.log(`Work item ${p.id} · delete comment ${commentId} by ${authorName}${comment.createdDate ? ` (${comment.createdDate})` : ''}:`);
+  console.log(excerpt.split('\n').map((l) => `    ${l}`).join('\n'));
+
+  if (!writeConfirmed(flags)) {
+    console.log('\nDRY RUN — nothing was deleted. Re-run with --yes to delete the comment.');
+    return;
+  }
+  try {
+    await wi.deleteComment({ config, ...p, commentId });
+  } catch (e) {
+    die(`Could not delete comment ${commentId} from work item ${p.id}: ${e.message}`);
+  }
+  console.log(`\nWork item ${p.id} comment ${commentId} deleted.`);
 }
 
 // A transition can be blocked by a field the item never had to fill before. A bare
@@ -2503,7 +2652,7 @@ async function cmdWiAddLink(rawFrom, rawTo, flags, config) {
   let result;
   try {
     result = await relations.addLink({
-      config, org: from.org, id: from.id, targetId: to.id, type, comment, dryRun: !flags.yes,
+      config, org: from.org, id: from.id, targetId: to.id, type, comment, dryRun: !writeConfirmed(flags),
       allowSameLevel: !!flags['allow-same-level'], team: flagValue(flags.team),
     });
   } catch (e) {
@@ -2543,7 +2692,7 @@ async function cmdWiReplaceLink(mode, rawFrom, rawTo, flags, config) {
   try {
     result = await relations.replaceLink({
       config, org: from.org, id: from.id, targetId: to.id, type: flagValue(flags.type), newType, comment,
-      dryRun: !flags.yes, allowSameLevel: !!flags['allow-same-level'], team: flagValue(flags.team),
+      dryRun: !writeConfirmed(flags), allowSameLevel: !!flags['allow-same-level'], team: flagValue(flags.team),
     });
   } catch (e) {
     die(e.message);
@@ -2571,8 +2720,22 @@ async function cmdWiLinkPr(rawWiUrl, rawPrUrl, config, flags) {
   const projectId = prData.repository?.project?.id;
   const repoId = prData.repository?.id;
   if (!projectId || !repoId) die('Could not resolve PR project/repo ids.');
+
+  const item = await wi.getWorkItem({ config, org: w.org, project: w.project, id: w.id });
+  const artifact = `vstfs:///Git/PullRequestId/${projectId}%2F${repoId}%2F${pp.prId}`.toLowerCase();
+  const already = (item.relations || []).some((r) => r.rel === 'ArtifactLink' && String(r.url || '').toLowerCase() === artifact);
+  console.log(`Work item ${w.id}: ${(item.fields || {})['System.Title'] || '(no title)'}`);
+  console.log(`  link PR #${pp.prId}: ${prData.title} (${prData.status})`);
+  if (already) {
+    console.log('\nThe PR is already linked to that work item — nothing to change.');
+    return;
+  }
+  if (!writeConfirmed(flags)) {
+    console.log('\nDRY RUN — nothing was written. Re-run with --yes to link the PR.');
+    return;
+  }
   await wi.linkPullRequest({ config, org: w.org, project: w.project, id: w.id, projectId, repoId, prId: pp.prId });
-  console.log(`Linked PR #${pp.prId} to work item ${w.id}.`);
+  console.log(`\nLinked PR #${pp.prId} to work item ${w.id}.`);
 }
 
 /**
@@ -2638,7 +2801,7 @@ async function cmdWiCreate(flags, config) {
   const notes = await checkPicklists({ config, org, project, type, fields, refs: Object.keys(extra), flags });
   await preflightCreate({ config, org, project, type, fields, parentId, flags });
 
-  if (!flags.yes) {
+  if (!writeConfirmed(flags)) {
     console.log('DRY RUN — nothing was created. Re-run with --yes to create.\n');
     console.log(`  org        : ${org}`);
     console.log(`  project    : ${project}`);
@@ -2862,7 +3025,7 @@ async function cmdWiCreateTask(rawParentUrl, title, flags, config) {
   const notes = await checkPicklists({ config, org: parent.org, project, type: 'Task', fields: extra, refs: Object.keys(extra), flags });
   Object.assign(fields, extra); // picklist spelling corrected in `extra`
 
-  if (!flags.yes) {
+  if (!writeConfirmed(flags)) {
     console.log('DRY RUN — nothing was created. Re-run with --yes to create.\n');
     printTaskPreview(parent.id, [{ title: fields['System.Title'], fields }], project, extra, notes);
     return;
@@ -2917,7 +3080,7 @@ async function cmdWiCreateTasks(rawParentUrl, flags, config) {
   for (const t of resolved) Object.assign(t.fields, extra); // picklist spelling corrected in `extra`
 
   console.log(`${resolved.length} task(s), ${tasks.totalHours(list)}h, under #${parent.id} — ${pf['System.Title'] || ''}`);
-  if (!flags.yes) {
+  if (!writeConfirmed(flags)) {
     console.log('DRY RUN — nothing was created. Re-run with --yes to create.\n');
     printTaskPreview(parent.id, resolved, project, extra, notes);
     return;
@@ -3181,7 +3344,7 @@ async function cmdWiAttach(rawUrl, filePath, flags, config) {
     existingAttachments: existing,
   };
 
-  if (!flags.yes) {
+  if (!writeConfirmed(flags)) {
     console.log('DRY RUN — nothing uploaded. Re-run with --yes to attach.\n');
     console.log(JSON.stringify(preview, null, 2));
     return;
@@ -3255,7 +3418,7 @@ async function cmdWiDetach(rawUrl, selector, flags, config) {
       + 'what is shown there may stop showing once the link is gone.');
   }
 
-  if (!flags.yes) {
+  if (!writeConfirmed(flags)) {
     console.log('DRY RUN — nothing removed. Re-run with --yes to detach.\n');
     console.log(JSON.stringify(preview, null, 2));
     return;
@@ -3440,7 +3603,7 @@ async function cmdBuildRerun(buildIdArg, flags, config) {
     willQueue: payload,
   };
 
-  if (!flags.yes) {
+  if (!writeConfirmed(flags)) {
     console.log('DRY RUN — no build queued. Re-run with --yes to queue.\n');
     console.log(JSON.stringify(preview, null, 2));
     return;
@@ -3464,7 +3627,7 @@ async function cmdBuildQueue(flags, config) {
   const definitionId = await build.resolveDefinitionId(config, project, flags.definition, org);
   const payload = build.buildQueuePayload({ definitionId, branch: flags.branch });
 
-  if (!flags.yes) {
+  if (!writeConfirmed(flags)) {
     console.log('DRY RUN — no build queued. Re-run with --yes to queue.\n');
     console.log(JSON.stringify({ project, willQueue: payload }, null, 2));
     return;
@@ -3511,7 +3674,7 @@ async function cmdBuildCancel(idArgs, flags, config) {
     return `#${id}  ${b.buildNumber}  [${b.definition && b.definition.name}]  ${b.status}/${b.result || '-'}${st}`;
   };
 
-  if (!flags.yes) {
+  if (!writeConfirmed(flags)) {
     console.log(`DRY RUN — nothing cancelled. Re-run with --yes to cancel${withStages ? ' the builds and their open stages' : ''}.\n`);
     plan.forEach((p) => console.log(line(p)));
     if (!withStages) console.log('\nTip: add --stages when a cancelled build keeps running jobs (stage with a custom condition).');
@@ -3690,13 +3853,23 @@ async function cmdCreateRepo(name, flags, config) {
   const project = (flags.project && flags.project !== true) ? flags.project : config.project;
   if (!repoName) die('Usage: create-repo <name> [--project <p>]');
   if (!project) die('create-repo needs a project. Pass --project "<p>" or configure a default project.');
+  if (!writeConfirmed(flags)) {
+    if (flags.json) {
+      console.log(JSON.stringify({ dryRun: true, name: repoName, project, org: config.org }, null, 2));
+      return;
+    }
+    console.log(`DRY RUN — nothing was created. Would create repo "${repoName}" in project "${project}" (org ${config.org}).`);
+    console.log('Re-run with --yes to create it.');
+    return;
+  }
   const created = await request(
     `${config.baseUrl}/${config.org}/${encodeURIComponent(project)}/_apis/git/repositories?api-version=7.1`,
     { method: 'POST', pat: config.pat, body: { name: repoName } }
   );
+  // --json prints the created repository alone, so the output parses.
+  if (flags.json) { console.log(JSON.stringify(created, null, 2)); return; }
   console.log(`Created repo "${created.name}"  id=${created.id}`);
   console.log(`Remote: ${created.remoteUrl || created.webUrl || '—'}`);
-  if (flags.json) console.log(JSON.stringify(created, null, 2));
 }
 
 // ── router ─────────────────────────────────────────────────────────────────
@@ -4036,7 +4209,7 @@ Usage:
   azure-connector raw <METHOD> <path|url> [<json>|@<file>] [--content-type <t>] [--out <file>]   # raw REST call (path appended to the org base; api-version added; work item create/PATCH sent as json-patch+json)
                                    # --out (GET only) saves the response bytes to <file> and prints path, size and type;
                                    # without it a binary response (image/*, octet-stream, zip, pdf...) exits 1 and prints nothing
-  azure-connector create-repo <name> [--project <p>]              # create an empty git repository
+  azure-connector create-repo <name> [--project <p>] [--yes] [--json]   # create an empty git repository; previews unless --yes
   azure-connector sprints <project> [--team <t>] [--filter <pattern>] [--depth <n>] [--current] [--json]   # iterations + their start/finish dates (alias: iterations)
 
   azure-connector repo list [--project <p>] [--json]                          # every repo, with id + default branch
@@ -4046,9 +4219,9 @@ Usage:
   azure-connector pr get           <pr-url|pr-id> [--project <p>] [--repo <r>] [--full] [--json]   # always lists linked work items; --full adds votes + thread counts
   azure-connector pr link          <pr-url|pr-id> [--wi <id> | --no-wi]          # print the canonical Markdown reference line (project read from the PR, never assumed)
   azure-connector pr list          <repo-url> | --project <p> --repo <r> [--status active|completed|abandoned|all] [--target <branch>] [--top <n>] [--since <YYYY-MM-DD>] [--json]
-  azure-connector pr create        <repo-url|pr-create-url> --title "<t>" [--source <branch>] [--target <branch>] [--desc "<text>"|--desc-file <path>|--body-file <path>] [--work-items 65019,123] [--draft]
-                                   (note: Azure DevOps limits the PR description to 4000 chars)
-  azure-connector pr diff          <pr-url|pr-id> [--full]               Unified diff of every changed file; --full dumps whole file contents instead
+  azure-connector pr create        <repo-url|pr-create-url> --title "<t>" [--source <branch>] [--target <branch>] [--desc "<text>"|--desc-file <path>|--body-file <path>] [--work-items 65019,123] [--draft] [--dry-run]
+                                   # writes without --yes; --dry-run previews. Description max 4000 chars; a work-item link that fails exits 1 (the PR exists)
+  azure-connector pr diff          <pr-url|pr-id> [--full]               # unified diff of every changed file; --full (alias --content) dumps whole file contents instead; --patch is accepted (the default)
   azure-connector pr comments      <pr-url|pr-id> [--json]                          # threads + replies; --json = thread id, status, file:line, comments (author name only, no e-mail)
   azure-connector pr comment       <pr-url> --body-file <path> [--file <path> --line <n>] [--dry-run] [--no-validate] [--attach-images]   # Markdown file; inline text is not supported
                                    # inline anchor is validated against the PR's latest iteration (path casing auto-corrected, phantom lines rejected); --dry-run previews without posting
@@ -4064,7 +4237,8 @@ Usage:
   azure-connector pr attachments   <pr-url|pr-id> [--json]                          # list PR attachments (name, date, author, url)
   azure-connector pr attach        <pr-url|pr-id> <file> [--name <n>] [--yes] [--json]   # attach a file to the PR; previews unless --yes;
                                    # prints the url + a ready ![name](url) line; same name + same content is reused, different content refused
-  azure-connector pr abandon       <pr-url>                                          # set PR status to abandoned (branches remain)
+  azure-connector pr abandon       <pr-url|pr-id> [--yes]                            # set PR status to abandoned (branches remain); previews unless --yes;
+                                   # a completed PR is refused; read back after the write
   azure-connector pr complete      <pr-url|pr-id> [--strategy noFastForward|squash|rebase|rebaseMerge] [--delete-source-branch] [--transition-work-items]
                                    [--message-file <path>] [--bypass "<reason>" [--force] | --auto] [--expect-head <sha>] [--yes]
                                    # previews votes + pending policies without --yes; --bypass skips policies (needs permission), --auto arms auto-complete
@@ -4073,7 +4247,8 @@ Usage:
                                    # sets YOUR vote (the PAT's identity); previews unless --yes; read back after the write; 0 clears the vote
   azure-connector pr delete-thread <pr-url|pr-id> <threadId> [--comment <n>] [--yes]   # delete one of YOUR comments (default 1), then close the thread
                                    # previews the comment unless --yes; refuses another person's comment and a failed delete stops before the close
-  azure-connector pr close-thread  <pr-url|pr-id> <threadId>                        # reply, edit-comment, close-thread and delete-thread refuse a thread that is not on this PR
+  azure-connector pr close-thread  <pr-url|pr-id> <threadId> [--yes]                # = thread-status <thread> closed: previews unless --yes, read back after the write
+                                   # reply, edit-comment, close-thread, thread-status and delete-thread refuse a thread that is not on this PR
   azure-connector pr thread-status <pr-url|pr-id> <threadId> <active|fixed|wontFix|closed|byDesign|pending> [--yes]
                                    # previews unless --yes; refuses a thread that is not on this PR; read back after the write
   azure-connector pr timeline     <pr-url> [--json]                                    # created → published → each vote → completed, with day deltas
@@ -4091,8 +4266,9 @@ Usage:
                                    # set a field the item's form shows (hidden/absent long text refused); --verify refuses a rewrite that drops a fact of the
                                    # live value (--against: of a baseline file); a broken generated block or text shaped like personal data is refused; --force overrides
   azure-connector wi comments    <wi-url> [--ids] [--raw]                  # --ids lists comment IDs (newest first); --raw dumps raw HTML
-  azure-connector wi comment     <wi-url> --body-file <path> [--html|--markdown] [--attach-images] [--field <ref>] [--as-comment] [--mention creator,assignee,<email>]   # Markdown or HTML (--html) file; --mention adds real @mentions (notifies); if the WI has long-form custom fields (a "Root Cause" control, etc.) it lists them and stops; --field <ref> routes the body into that field, --as-comment posts anyway
-  azure-connector wi edit-comment <wi-url> <commentId> --body-file <path> [--html|--markdown] [--attach-images] [--mention ...]   # Markdown or HTML (--html) file; inline text is not supported
+  azure-connector wi comment     <wi-url> --body-file <path> [--html|--markdown] [--attach-images] [--field <ref>] [--as-comment] [--mention creator,assignee,<email>] [--dry-run]   # Markdown or HTML (--html) file; --mention adds real @mentions (notifies); if the WI has long-form custom fields (a "Root Cause" control, etc.) it lists them and stops; --field <ref> routes the body into that field (with every wi set-field check: form placement, generated blocks, personal data, render), --as-comment posts anyway
+  azure-connector wi edit-comment <wi-url> <commentId> --body-file <path> [--html|--markdown] [--attach-images] [--mention ...] [--dry-run]   # Markdown or HTML (--html) file; inline text is not supported
+                                   # --dry-run (comment and edit-comment): every check, the comment cap, pictures planned but not uploaded; nothing written
                                    # --attach-images: each local picture (<img src="./x.png"> or ![](./x.png)) is attached to
                                    # the item and the src points at it (a same-bytes attachment is reused); without it a Markdown
                                    # picture is inlined as base64 and an HTML one is refused
@@ -4100,11 +4276,11 @@ Usage:
                                    # with a tag (closing, void like <img>, or self-closing) is HTML, one that does not start with a tag
                                    # is Markdown, and one that starts with a tag but is not clean HTML is refused (pick a flag).
                                    # A body sent as HTML that comes back with its tags escaped exits 1 (the write happened; fix with --html).
-  azure-connector wi delete-comment <wi-url> <commentId>    # delete a comment (get id via wi comments --ids)
+  azure-connector wi delete-comment <wi-url> <commentId> [--yes]   # delete one of YOUR comments (id via wi comments --ids); previews unless --yes
   azure-connector wi set-state   <wi-url> "<state>" [--field <Ref>=<value>]... [--dry-run]   # e.g. "In Progress", "Done"; --field fills what the transition requires in the same PATCH
   azure-connector wi set-estimate <wi-url> <hours> [--no-preflight] [--dry-run]   # opens a task: OriginalEstimate + RemainingWork (never CompletedWork); type fields checked, preflighted
   azure-connector wi complete    <wi-url> --hours <n> [--state "Done"] [--assignee <email>] [--no-preflight] [--dry-run] # CompletedWork = n, RemainingWork = 0; the state changes only with --state; always one PATCH, preflighted (a type without CompletedWork is refused)
-  azure-connector wi link-pr    <wi-url> <pr-url>           # link an existing PR to the work item
+  azure-connector wi link-pr    <wi-url> <pr-url|pr-id> [--yes]   # link an existing PR to the work item; previews unless --yes; an existing link is left alone
   azure-connector wi add-link    <wi-url|id> <target-url|id> [--type related|parent|child|predecessor|successor|duplicate|duplicate-of] [--comment "<t>"] [--yes]
                                  # link two work items (default: related); skips an existing identical link; dry-run unless --yes
                                  # parent/child inside one backlog level (Bug under a PBI…) is refused: --allow-same-level, --team <t>
@@ -4159,7 +4335,7 @@ Flags on every command:
   --profile <name> / --org <org> / --project <p> / --repo <r>   pick the org, and the project/repo a bare id belongs to
   An unknown or misspelled flag exits 1 before anything runs (with a "did you mean" hint); --no-strict-flags
   turns that into a warning, for unattended pipelines only. A command marked "previews unless --yes" writes nothing
-  without --yes; one that lists [--dry-run] writes unless you pass it.
+  without --yes, and --dry-run wins over --yes; one that lists [--dry-run] writes unless you pass it.
 
 Configuration (in priority order):
   1. Env vars: AZURE_PAT, AZURE_ORG, AZURE_PROJECT, AZURE_REPO, AZURE_BASE_URL, AZURE_PROFILE, AZURE_PAT_VALID_TO, AZURE_PAT_NAME, AZURE_PAT_WARN_DAYS, AZURE_PREFLIGHT
@@ -4214,9 +4390,8 @@ async function main() {
     process.exit(0);
   }
 
-  checkUnknownFlags(flags);
-
   const [group, sub, arg1, arg2, arg3] = args;
+  checkUnknownFlags(flags, knownFlagsFor(group, sub));
   checkJsonSupported(flags, group, sub);
 
   if (group === 'config') {
@@ -4369,4 +4544,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, withWorkItemProject, normalizeAzureRepoPath, demangleMsysArg, unescapeDescription, needPrUrlOrId, needWorkItemUrlOrId, supportsJson, JSON_COMMANDS, rawContentType, isTextContentType };
+module.exports = { parseArgs, writeConfirmed, knownFlagsFor, withWorkItemProject, normalizeAzureRepoPath, demangleMsysArg, unescapeDescription, needPrUrlOrId, needWorkItemUrlOrId, supportsJson, JSON_COMMANDS, rawContentType, isTextContentType };

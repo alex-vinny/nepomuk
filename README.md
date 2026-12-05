@@ -286,10 +286,12 @@ For any endpoint not yet wrapped. A `path` is appended to the org base (`https:/
 ### `create-repo` — Create an empty git repository
 
 ```bash
-node index.js create-repo <name> [--project <p>]
+node index.js create-repo <name> [--project <p>] [--yes] [--json]
 ```
 
 Creates an empty git repo in the given (or configured default) project and prints its id and remote URL.
+Without `--yes` it only previews the name, project and org. With `--json` the created repository is the only
+output (the preview is `{"dryRun":true,…}`).
 
 ---
 
@@ -635,10 +637,12 @@ A **completed** PR rejects the update (`TF401181`): post the correction as a thr
 #### Abandon a pull request
 
 ```bash
-node index.js pr abandon <pr-url>
+node index.js pr abandon <pr-url> [--yes]
 ```
 
-Sets the PR status to `abandoned` (soft close). Branches are left in place — delete them separately
+Sets the PR status to `abandoned` (soft close). Without `--yes` it previews the PR (title, branches,
+`status: active → abandoned`) and writes nothing; a completed PR is refused, an abandoned one is left alone,
+and the status is read back after the write. Branches are left in place — delete them separately
 if needed. Handy for tearing down throwaway PRs created while testing a review flow.
 
 ---
@@ -1154,7 +1158,7 @@ HTTP 400 Bad Request
 ...
 The comment WAS stored anyway (id 185980) — Azure failed after writing it.
 Do NOT retry, that posts a duplicate. Edit it with "wi edit-comment 66360 185980 --body-file <path>"
-or remove it with "wi delete-comment 66360 185980".
+or remove it with "wi delete-comment 66360 185980 --yes".
 ```
 
 The check matches on a tag-stripped fingerprint of the body, because Azure rewrites attachment
@@ -1288,10 +1292,11 @@ Edits require `--body-file` with Markdown, or HTML with `--html` (same rules and
 #### Delete a work item comment
 
 ```bash
-node index.js wi delete-comment <wi-url> <commentId>
+node index.js wi delete-comment <wi-url> <commentId> [--yes]
 ```
 
-Removes a comment (Azure soft-deletes it — it disappears from the thread view). Get
+Removes one of **your own** comments (Azure soft-deletes it — it disappears from the thread view).
+Without `--yes` it prints the comment and writes nothing; a comment another identity wrote is refused. Get
 `<commentId>` from `wi comments --ids`. Useful when content was moved into a structured
 custom field (e.g. `Root Cause` / `Implemented Solution` via `wi set-field`) and the loose
 comment is now redundant. Prefer custom fields over comments when the work item type exposes
@@ -1318,11 +1323,11 @@ and its allowed values rather than a bare rule error.
 #### Link a pull request to a work item
 
 ```bash
-node index.js wi link-pr <wi-url> <pr-url>
+node index.js wi link-pr <wi-url> <pr-url> [--yes]
 ```
 
 Adds an ArtifactLink relation from the work item to an existing PR (the same link
-`pr create --work-items` creates at creation time). Resolves the PR's project/repo ids
+`pr create --work-items` creates at creation time). Previews unless `--yes`; a PR already linked is left alone. Resolves the PR's project/repo ids
 automatically. Works across projects in the same org.
 
 ---
@@ -2130,6 +2135,8 @@ Azure did not keep is a failure, and `--json` on a text-only command is refused 
 invalid status makes no request, the preview writes nothing, `--yes` writes once and reads the thread
 back, a foreign thread is refused, one bad batch item or a moved head posts nothing, a failure mid-batch
 lists what landed, the batch writes nothing without `--yes`, `--append` keeps the original text,
-`pr reply`, `pr edit-comment` and `pr close-thread` refuse a thread of another PR, and `delete-thread`
+`pr reply`, `pr edit-comment` and `pr close-thread` refuse a thread of another PR, `close-thread` previews without `--yes`, and `delete-thread`
 refuses another person's comment and does not close the thread when the delete fails. It also checks
-that `--help` names every subcommand the dispatcher accepts.
+that `--help` names every subcommand the dispatcher accepts. `write-gates.test.js` covers the preview of
+`pr abandon`, `wi delete-comment`, `wi link-pr` and `create-repo`, `pr create --dry-run`, `--dry-run` winning
+over `--yes`, and `--patch` being refused outside `pr diff`.
