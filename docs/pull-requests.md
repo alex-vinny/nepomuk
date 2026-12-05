@@ -37,6 +37,9 @@ node index.js pr create "<repo-url>" \
 
 # Branches taken from a pullrequestcreate URL (sourceRef/targetRef in the query)
 node index.js pr create "<pullrequestcreate-url>" --title "..." --desc "short text"
+
+# Every local check, then what would be created; nothing is written
+node index.js pr create "<repo-url>" --source my-branch --target main --title "..." --body-file ./pr-body.md --dry-run
 ```
 
 > The description can come from `--desc "<text>"`, `--desc-file <path>`, or `--body-file <path>`
@@ -45,8 +48,11 @@ node index.js pr create "<pullrequestcreate-url>" --title "..." --desc "short te
 
 Accepts a repo URL (`.../_git/{repo}`) or a `pullrequestcreate` URL. `--source`/`--target`
 take a bare branch or a full `refs/heads/...` ref; if omitted, they are read from a
-`pullrequestcreate` URL. `--work-items` is a comma-separated list of IDs linked to the new PR
-(ArtifactLink). `--draft` opens it as a draft. Prints the new PR id and web URL.
+`pullrequestcreate` URL. `--work-items` is a comma-separated list of numeric IDs linked to the new PR
+(ArtifactLink); anything else is refused before the call, and a link that fails exits 1 after the PR
+is created, naming the `wi link-pr <id> <pr> --yes` that finishes it. `--draft` opens it as a draft.
+Prints the new PR id and web URL. `pr create` writes without `--yes` (it is often printed as a
+ready-to-run line); `--dry-run` previews.
 
 > ⚠️ **`--target` is required (no default to the repo's default branch).** When creating a
 > "PR → main/master" you must know the target branch first. The CLI does **not** fall back to
@@ -280,13 +286,15 @@ status the thread already has changes nothing. Use this instead of `raw PATCH` o
 ### Close or delete a thread
 
 ```bash
-node index.js pr close-thread <pr-url> <threadId>                 # mark it closed
+node index.js pr close-thread <pr-url> <threadId>                 # preview: status → closed
+node index.js pr close-thread <pr-url> <threadId> --yes           # mark it closed
 node index.js pr delete-thread <pr-url> <threadId> [--comment <n>]  # preview: the comment (default 1) and the status change
 node index.js pr delete-thread <pr-url> <threadId> [--comment <n>] --yes  # delete it, then close the thread
 ```
 
-`close-thread` writes at once, with no preview. Both refuse a thread that is not in the PR's own
-listing.
+`close-thread` is `thread-status <threadId> closed`: it previews unless `--yes`, leaves a thread that
+is already closed alone, and reads the thread back after the write. Both refuse a thread that is not
+in the PR's own listing.
 
 `delete-thread` previews unless `--yes`: the thread, the comment's first 300 characters, how many
 other comments stay, and the status change. It deletes only **your own** comment (the PAT's
@@ -361,11 +369,13 @@ A **completed** PR rejects the update (`TF401181`): post the correction as a thr
 ## Abandon a pull request
 
 ```bash
-node index.js pr abandon <pr-url>
+node index.js pr abandon <pr-url|pr-id>          # preview: title, branches, status → abandoned
+node index.js pr abandon <pr-url|pr-id> --yes    # abandon it
 ```
 
-Sets the PR status to `abandoned` (soft close). Branches are left in place — delete them separately
-if needed. Handy for tearing down throwaway PRs created while testing a review flow.
+Sets the PR status to `abandoned` (soft close). Previews unless `--yes`. A completed PR is refused, an
+abandoned one is left alone, and the status is read back after the write. Branches are left in place —
+delete them separately if needed. Handy for tearing down throwaway PRs created while testing a review flow.
 
 ---
 
@@ -464,7 +474,8 @@ diff** — what a code review needs. `--full` (alias `--content`) instead dumps 
 file's whole contents from the source branch; use it when you need the surrounding code, not
 just the change.
 
-> `--patch` is accepted as a no-op, since the unified diff is already the default.
+> `--patch` is accepted as a no-op, since the unified diff is already the default. Only `pr diff`
+> accepts it: on any other command it is an unknown flag (exit 1).
 
 ---
 

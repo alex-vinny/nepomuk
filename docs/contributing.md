@@ -77,7 +77,14 @@ back, a foreign thread is refused, one bad batch item or a moved head posts noth
 lists what landed, the batch writes nothing without `--yes`, `--append` keeps the original text,
 `pr reply`, `pr edit-comment` and `pr close-thread` refuse a thread of another PR, and `delete-thread`
 refuses another person's comment and does not close the thread when the delete fails. It also checks
-that `--help` names every subcommand the dispatcher accepts.
+that `--help` names every subcommand the dispatcher accepts, that `close-thread` previews without `--yes`
+and reads the thread back, and that `--dry-run` wins over `--yes`.
+
+`write-gates.test.js` covers the writes that used to take effect at once: the preview of `pr abandon`
+(a completed PR refused, an abandoned one a no-op, a status Azure did not keep a failure),
+`wi delete-comment` (own comment only, missing or deleted refused), `wi link-pr` (an existing link left
+alone) and `create-repo` (`--json` stays parseable), `pr create --dry-run` and a failed work-item link
+exiting 1, and `--patch` refused outside `pr diff`.
 
 ## Workflow
 

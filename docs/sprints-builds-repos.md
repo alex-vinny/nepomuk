@@ -173,10 +173,13 @@ const prs = await request(`${base}/${enc(project)}/_apis/git/repositories/${enc(
 ## `create-repo` — Create an empty git repository
 
 ```bash
-node index.js create-repo <name> [--project <p>]
+node index.js create-repo <name> [--project <p>]          # preview: name, project, org
+node index.js create-repo <name> [--project <p>] --yes    # create it
 ```
 
 Creates an empty git repo in the given (or configured default) project and prints its id and remote URL.
+Previews unless `--yes`. With `--json` the created repository is the only output (the preview is
+`{"dryRun":true,…}`).
 
 ---
 

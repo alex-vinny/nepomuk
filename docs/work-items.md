@@ -95,7 +95,12 @@ node index.js wi comment <wi-url> --body-file ./root-cause.html --field Custom.R
 node index.js wi comment <wi-url> --body-file ./update.html --as-comment                 # post even though fields exist
 node index.js wi comment <wi-url> --body-file ./update.md --mention creator,ana@example.com  # @mention people (they get notified)
 node index.js wi comment <wi-url> --body-file ./demo.html --html --attach-images          # local <img src="./shot.png"> attached to the item
+node index.js wi comment <wi-url> --body-file ./update.md --as-comment --dry-run          # every check, nothing posted
 ```
+
+`--dry-run` runs every check the write runs (body format, the field-routing gate, mentions resolved),
+holds the converted body to the 65,536-character cap, plans pictures without uploading them, and posts
+nothing.
 
 **Pictures.** A local picture in a Markdown body (`![alt](./shot.png)`) is inlined as base64 by
 default; base64 costs 4/3 of the file against the 65,536-character comment cap, so a few
@@ -167,7 +172,7 @@ HTTP 400 Bad Request
 ...
 The comment WAS stored anyway (id 185980) — Azure failed after writing it.
 Do NOT retry, that posts a duplicate. Edit it with "wi edit-comment 66360 185980 --body-file <path>"
-or remove it with "wi delete-comment 66360 185980".
+or remove it with "wi delete-comment 66360 185980 --yes".
 ```
 
 The check matches on a tag-stripped fingerprint of the body, because Azure rewrites attachment
@@ -248,7 +253,9 @@ Root-cause / solution / analysis usually belongs in a field, not a comment. Choo
 
 Then decide explicitly:
 
-- **`--field <ref>`** — route the `--body-file` into that field (same as `wi set-field`, one call).
+- **`--field <ref>`** — route the `--body-file` into that field, with every check `wi set-field` runs: the
+  field must be shown on the item's form (`--allow-hidden` overrides), `--verify`/`--against`, the generated
+  blocks, personal-data-shaped text and the render guard (`--force` overrides). `--dry-run` previews it.
 - **`--as-comment`** (alias `--force`) — post it as a plain comment anyway (progress notes, QA
   instructions, discussion — content that genuinely *is* a comment).
 
@@ -294,17 +301,20 @@ node index.js wi edit-comment <wi-url> <commentId> --body-file ./update.html --h
 node index.js wi edit-comment <wi-url> <commentId> --body-file ./update.md
 ```
 
-Edits require `--body-file` with Markdown, or HTML with `--html` (same rules, read-back check, `--attach-images` and `--mention` as `wi comment`). There is no `--dry-run`: the edit is written at once. Inline text arguments are not supported. Get `<commentId>` from `wi comments --ids`, and grab the current HTML with `wi comments --raw` so you can edit it minimally. Preserve the same HTML tags listed above.
+Edits require `--body-file` with Markdown, or HTML with `--html` (same rules, read-back check, `--attach-images` and `--mention` as `wi comment`). `--dry-run` checks the body and writes nothing; without it the edit is written at once. Inline text arguments are not supported. Get `<commentId>` from `wi comments --ids`, and grab the current HTML with `wi comments --raw` so you can edit it minimally. Preserve the same HTML tags listed above.
 
 ---
 
 ## Delete a work item comment
 
 ```bash
-node index.js wi delete-comment <wi-url> <commentId>
+node index.js wi delete-comment <wi-url> <commentId>         # preview: author, date, text
+node index.js wi delete-comment <wi-url> <commentId> --yes   # delete it
 ```
 
-Removes a comment (Azure soft-deletes it — it disappears from the thread view). Get
+Removes one of **your own** comments (Azure soft-deletes it — it disappears from the thread view and
+its text is cleared). Previews unless `--yes`; a comment another identity wrote, a missing one and an
+already deleted one are refused. Get
 `<commentId>` from `wi comments --ids`. Useful when content was moved into a structured
 custom field (e.g. `Root Cause` / `Implemented Solution` via `wi set-field`) and the loose
 comment is now redundant. Prefer custom fields over comments when the work item type exposes
@@ -333,12 +343,14 @@ the allowed-values lookup instead of reading it from the item.
 ## Link a pull request to a work item
 
 ```bash
-node index.js wi link-pr <wi-url> <pr-url>
+node index.js wi link-pr <wi-url> <pr-url|pr-id>         # preview: item and PR titles
+node index.js wi link-pr <wi-url> <pr-url|pr-id> --yes   # link it
 ```
 
 Adds an ArtifactLink relation from the work item to an existing PR (the same link
 `pr create --work-items` creates at creation time). Resolves the PR's project/repo ids
-automatically. Works across projects in the same org.
+automatically. Works across projects in the same org. Previews unless `--yes`; a PR already linked is
+left alone.
 
 ---
 
