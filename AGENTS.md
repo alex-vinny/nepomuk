@@ -2,7 +2,7 @@
 
 This file is the machine-facing reference for `azure-connector`. It describes the
 **complete** command surface, every flag, the exit codes, which commands write, and the
-guards that can refuse a write. The [README](README.md) explains the same tool in prose
+guards that can refuse a write. The [guide in docs/](docs/README.md) explains the same tool in prose
 and with worked examples; this file is the contract.
 
 Read this before the first call. Nothing here requires network access to verify.
@@ -302,7 +302,7 @@ delimiter row (`|---|:--:|---:|`, which also sets alignment) — so prose contai
 cell escape it as `\|`.
 
 > The converter is hand-rolled and has grown past the point where more regex is wise. Do
-> not extend it; see the debt note in the README.
+> not extend it; see the debt note in [docs/formatting.md](docs/formatting.md).
 
 ### 7.3 The field-routing gate (`wi comment`, exit 2)
 
