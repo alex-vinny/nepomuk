@@ -6,44 +6,8 @@
  *
  * Usage: azure-connector <command> [subcommand] [options] [args]
  *
- * Commands:
- *   config                         Show or set configuration
- *   pr get      <pr-url>           Get PR metadata
- *   pr create   <repo-url> --title <t> [--source <b>] [--target <b>] [--desc <t>|--desc-file <p>|--body-file <p>] [--work-items <ids>] [--draft]  Create a PR
- *   pr comments <pr-url>           List PR comment threads
- *   pr comment  <pr-url> --body-file <path> [--file <path> --line <n>] [--attach-images]   Add a PR comment (markdown file)
- *   pr reply        <pr-url> <threadId> --body-file <path> [--comment <n>] [--attach-images] [--dry-run]  Reply inside an existing thread (markdown file)
- *   pr reply        <pr-url> --batch <manifest.json> [--expect-head <sha>] [--yes]  Reply to several threads, all validated first (previews unless --yes)
- *   pr edit-comment <pr-url> <threadId> --body-file <path> [--comment <n>] [--append] [--attach-images] [--dry-run]  Edit a comment in place (markdown file)
- *   pr attachments  <pr-url>       List attachments
- *   pr attach   <pr-url> <file>    Attach a local file (previews unless --yes)
- *   pr delete-thread <pr-url> <threadId> [--comment <n>]  Delete comment + close thread
- *   pr close-thread  <pr-url> <threadId>                  Close/resolve a thread
- *   pr thread-status <pr-url> <threadId> <status> [--yes] Set a thread's status (previews unless --yes)
- *   wi get      <wi-url>           Get work item data
- *   wi comments <wi-url>           List work item comments
- *   wi comment  <wi-url> --body-file <path> [--html|--markdown] [--attach-images] [--field <ref>] [--as-comment] [--mention creator,assignee,<email>]  Add a comment, Markdown or HTML (--html) file (--mention notifies); if the WI has long-form custom fields, lists them and stops unless --field/--as-comment
- *   wi edit-comment <wi-url> <commentId> --body-file <path> [--html|--markdown] [--attach-images] [--mention ...]   Edit a comment in place (Markdown or HTML (--html) file)
- *   wi delete-comment <wi-url> <commentId>   Delete a work item comment (get id via `wi comments --ids`)
- *   wi set-state <wi-url> <state>  Change a work item's state (System.State)
- *   wi complete <wi-url> --hours <n> [--state "Done"] [--assignee <email>] [--no-preflight] [--dry-run]  Record the work; close only with --state (type fields checked, preflighted)
- *   wi link-pr  <wi-url> <pr-url>  Link an existing pull request to a work item
- *   wi add-link <wi> <target> [--type related|parent|child|…] [--yes]  Link two work items (dry-run unless --yes)
- *   wi relink   <wi> <target> --to <type> [--type <current>] [--yes]  Turn one link into another type (dry-run unless --yes)
- *   wi unlink   <wi> <target> [--type <current>] [--yes]  Remove one link between two work items (dry-run unless --yes)
- *   wi create-task <parent-url> <title> [--estimate <h>] [--desc <t>] [--assignee <email>] [--field <Ref>=<v>]... [--yes]  One Task (previews unless --yes)
- *   wi create-tasks <parent-url> --plan <file.json> [--assignee <email>] [--field <Ref>=<v>]... [--yes]  Tasks of a plan file (previews unless --yes)
- *   wi attachments <wi-url>        List attachments
- *   wi attach   <wi-url> <file>    Attach a local file (previews unless --yes)
- *   wi detach   <wi-url> <n|name>  Remove an attachment's link (previews unless --yes)
- *   wi download <wi-url>  <n|name>  Download attachment (by index or name)
- *   wiki list --project <project> [--org <org>]  List wikis in a project
- *   wiki pages --project <project> --wiki <wikiIdOrName> [--org <org>]  List wiki pages
- *   wiki get --project <project> --wiki <wikiIdOrName> --page <path> [--org <org>]  Get page content (markdown)
- *
- * Comment file formats:
- *   PR comments  — write the body in Markdown (headers, lists, bold, code blocks work).
- *   WI comments  — write the body in HTML (<br>, <b>, <ul><li>, <pre> work; Markdown is not rendered).
+ * The command list lives in one place, printHelp() below (`azure-connector --help`), and the
+ * guide in docs/. PR comments are Markdown files; work item comments are Markdown or HTML files.
  */
 
 
@@ -1058,7 +1022,7 @@ async function cmdWiLink(rawUrl, flags, config) {
 /**
  * --base-file: the description this edit was built from. Another session (or a person) may have
  * changed the PR description after it was read; writing on top of a stale copy silently undoes that
- * change (2026-11-11, PR 25827: a parallel edit to the last line was reverted). Compares the live
+ * change (seen 2026-11-11: a parallel edit to the last line was reverted). Compares the live
  * description with the base, ignoring CRLF and trailing whitespace, and stops before any write.
  */
 async function refuseIfDescriptionMoved(baseFile, description, config, p) {
@@ -1133,19 +1097,65 @@ async function cmdPrSetDesc(rawUrl, text, flags, config) {
     + `${newTarget ? ` (target ${targetRefName})` : ''}.`);
 }
 
+/**
+ * `pr delete-thread <url|id> <threadId> [--comment <n>] [--yes]` — delete one of your own
+ * comments, then close its thread.
+ *
+ * Without --yes it prints the comment and the status change and exits. The thread must be in
+ * the listing of the PR in the url (see requirePrThread), the comment must be live, and it must
+ * be yours: deleting a reviewer's finding loses their text, and to resolve their thread
+ * `close-thread` or `thread-status` is enough. A failed delete stops before the close.
+ */
 async function cmdPrDeleteThread(rawUrl, threadIdStr, flags, config) {
-  if (!threadIdStr) die('Missing threadId argument.');
+  const usage = 'Usage: pr delete-thread <pr-url|id> <threadId> [--comment <n>] [--yes]';
+  if (!threadIdStr || threadIdStr === true) die(`Missing threadId argument. ${usage}`);
   const threadId = parseInt(threadIdStr, 10);
-  if (isNaN(threadId)) die(`Invalid threadId: ${threadIdStr}`);
+  if (isNaN(threadId) || String(threadId) !== String(threadIdStr).trim()) die(`Invalid threadId: ${threadIdStr}`);
+  const commentArg = flags.comment === undefined ? '1' : String(flags.comment);
+  const commentId = parseInt(commentArg, 10);
+  if (isNaN(commentId) || String(commentId) !== commentArg.trim()) die(`Invalid --comment: ${flags.comment}`);
+
   const p = needPrUrlOrId(rawUrl, config, flags);
-  const commentId = flags.comment ? parseInt(flags.comment, 10) : 1;
+  const thread = requirePrThread(await pr.getComments({ config, ...p }), threadId, p.prId, 'deleted');
+  const comment = pr.findThreadComment(thread, commentId);
+  if (!comment) {
+    die(`Comment ${commentId} is not in thread ${threadId} of PR #${p.prId} (or it was deleted). `
+      + 'Get the comment ids with `pr comments --json`. Nothing was deleted.');
+  }
+  const me = await validatePat(config);
+  const author = comment.author || {};
+  const authorName = author.displayName || author.uniqueName || author.id || '(unknown)';
+  if (!author.id || String(author.id).toLowerCase() !== String(me.id).toLowerCase()) {
+    die(`Comment ${commentId} in thread ${threadId} was written by ${authorName}, not by you (${me.user}). `
+      + 'delete-thread deletes only your own comments. To resolve the thread, use '
+      + `\`pr close-thread ${p.prId} ${threadId}\` or \`pr thread-status\`. Nothing was deleted.`);
+  }
+
+  const text = comment.content == null ? '' : String(comment.content);
+  const excerpt = text.length > 300 ? `${text.slice(0, 300)}…` : text;
+  const others = (thread.comments || []).filter((c) => !c.isDeleted && Number(c.id) !== commentId).length;
+  const current = thread.status == null ? null : thread.status;
+  const close = !pr.sameThreadStatus(current, 'closed');
+  console.log(`PR #${p.prId} · thread ${threadId} (${threadWhere(thread)})`);
+  console.log(`  delete comment ${commentId} by ${authorName} (${text.length} chars)`
+    + `${others ? ` — ${others} other comment(s) stay` : ''}:`);
+  console.log(excerpt.split('\n').map((l) => `    ${l}`).join('\n'));
+  console.log(`  status: ${current === null ? '(none)' : current}${close ? ' → closed' : ' (already closed)'}`);
+
+  if (!flags.yes || flags['dry-run']) {
+    console.log('\nDRY RUN — nothing was deleted. Re-run with --yes to delete the comment and close the thread.');
+    return;
+  }
   try {
     await pr.deleteComment({ config, ...p, threadId, commentId });
-    console.log(`Comment ${commentId} deleted from thread ${threadId}.`);
   } catch (e) {
-    console.warn(`Could not delete comment ${commentId} from thread ${threadId}: ${e.message}`);
+    die(`Could not delete comment ${commentId} from thread ${threadId}: ${e.message}. The thread was not closed.`);
   }
-  await pr.updateThread({ config, ...p, threadId, status: 'closed' });
+  console.log(`\nComment ${commentId} deleted from thread ${threadId}.`);
+  if (!close) return;
+  try {
+    await setThreadStatusChecked({ config, p, threadId, status: 'closed' });
+  } catch (e) { die(`The comment is deleted, but closing the thread failed: ${e.message}`); }
   console.log(`Thread ${threadId} closed.`);
 }
 
@@ -4034,6 +4044,7 @@ Usage:
   azure-connector repo refs <name|repo-url> [--filter heads/<b>] [--json]     # list refs; empty result = branch does not exist
 
   azure-connector pr get           <pr-url|pr-id> [--project <p>] [--repo <r>] [--full] [--json]   # always lists linked work items; --full adds votes + thread counts
+  azure-connector pr link          <pr-url|pr-id> [--wi <id> | --no-wi]          # print the canonical Markdown reference line (project read from the PR, never assumed)
   azure-connector pr list          <repo-url> | --project <p> --repo <r> [--status active|completed|abandoned|all] [--target <branch>] [--top <n>] [--since <YYYY-MM-DD>] [--json]
   azure-connector pr create        <repo-url|pr-create-url> --title "<t>" [--source <branch>] [--target <branch>] [--desc "<text>"|--desc-file <path>|--body-file <path>] [--work-items 65019,123] [--draft]
                                    (note: Azure DevOps limits the PR description to 4000 chars)
@@ -4055,12 +4066,14 @@ Usage:
                                    # prints the url + a ready ![name](url) line; same name + same content is reused, different content refused
   azure-connector pr abandon       <pr-url>                                          # set PR status to abandoned (branches remain)
   azure-connector pr complete      <pr-url|pr-id> [--strategy noFastForward|squash|rebase|rebaseMerge] [--delete-source-branch] [--transition-work-items]
-                                   [--message-file <path>] [--bypass "<reason>" | --auto] [--expect-head <sha>] [--yes]
+                                   [--message-file <path>] [--bypass "<reason>" [--force] | --auto] [--expect-head <sha>] [--yes]
                                    # previews votes + pending policies without --yes; --bypass skips policies (needs permission), --auto arms auto-complete
+                                   # --bypass over a rejection or "waiting for author" vote is refused unless --force
   azure-connector pr vote          <pr-url|pr-id> <10|5|0|-5|-10|approve|approve-with-suggestions|reset|wait-for-author|reject> [--expect-head <sha>] [--yes]
                                    # sets YOUR vote (the PAT's identity); previews unless --yes; read back after the write; 0 clears the vote
-  azure-connector pr delete-thread <pr-url> <threadId> [--comment <n>]
-  azure-connector pr close-thread  <pr-url> <threadId>                              # reply, edit-comment and close-thread refuse a thread that is not on this PR
+  azure-connector pr delete-thread <pr-url|pr-id> <threadId> [--comment <n>] [--yes]   # delete one of YOUR comments (default 1), then close the thread
+                                   # previews the comment unless --yes; refuses another person's comment and a failed delete stops before the close
+  azure-connector pr close-thread  <pr-url|pr-id> <threadId>                        # reply, edit-comment, close-thread and delete-thread refuse a thread that is not on this PR
   azure-connector pr thread-status <pr-url|pr-id> <threadId> <active|fixed|wontFix|closed|byDesign|pending> [--yes]
                                    # previews unless --yes; refuses a thread that is not on this PR; read back after the write
   azure-connector pr timeline     <pr-url> [--json]                                    # created → published → each vote → completed, with day deltas
@@ -4068,11 +4081,15 @@ Usage:
                                    # review health for a whole repo: age, days-to-first-vote, and PRs merged with NO vote
 
   azure-connector wi get         <wi-url>
-  azure-connector wi search      [<title-term>] --project <p> [--type <t>] [--state <s>] [--wiql "<q>"] [--fields a,b] [--json]   # WIQL search; auto-paginates batch fetch
+  azure-connector wi link        <wi-url|id> [--no-type]                   # print the canonical Markdown reference line (project read from the Area path)
+  azure-connector wi missing     <wi-url|id> [--type <wit>] [--all] [--json]   # form fields the item leaves empty (placeholders like "." or "n/a" listed apart)
+  azure-connector wi search      [<title-term>|--title-contains <t>] --project <p> [--type <t>] [--state <s>] [--wiql "<q>"] [--fields a,b] [--json]   # WIQL search; auto-paginates batch fetch
   azure-connector wi layout      <wi-url> [--type <wit>]                   # map form labels -> field reference names, in the item's own project; marks HIDDEN controls
   azure-connector wi fields      <wi-url> [--all] [--filter <substr>]      # list field reference names + values (empty fields are omitted by the API)
   azure-connector wi field       <wi-url> <fieldRef>                       # print one field's raw value (e.g. for an edit round-trip)
-  azure-connector wi set-field   <wi-url> <fieldRef> [--body-file <path>] [--attach-images] [--allow-empty] [--allow-hidden]   # set a field the item's form shows (hidden/absent long text refused)
+  azure-connector wi set-field   <wi-url> <fieldRef> [--body-file <path>] [--attach-images] [--allow-empty] [--allow-hidden] [--verify | --against <file>] [--force] [--dry-run]
+                                   # set a field the item's form shows (hidden/absent long text refused); --verify refuses a rewrite that drops a fact of the
+                                   # live value (--against: of a baseline file); a broken generated block or text shaped like personal data is refused; --force overrides
   azure-connector wi comments    <wi-url> [--ids] [--raw]                  # --ids lists comment IDs (newest first); --raw dumps raw HTML
   azure-connector wi comment     <wi-url> --body-file <path> [--html|--markdown] [--attach-images] [--field <ref>] [--as-comment] [--mention creator,assignee,<email>]   # Markdown or HTML (--html) file; --mention adds real @mentions (notifies); if the WI has long-form custom fields (a "Root Cause" control, etc.) it lists them and stops; --field <ref> routes the body into that field, --as-comment posts anyway
   azure-connector wi edit-comment <wi-url> <commentId> --body-file <path> [--html|--markdown] [--attach-images] [--mention ...]   # Markdown or HTML (--html) file; inline text is not supported
@@ -4104,25 +4121,25 @@ Usage:
                                  # --parent on the same backlog level (Bug under a PBI…) is refused: --allow-same-level, --team <t>; same on create-task(s)
   azure-connector wi create-task <parent-url> "<title>" [--estimate <hours>] [--desc "<text>"] [--assignee <email>] [--activity <name>] [--field <Ref>=<v>]... [--yes]   # previews unless --yes
   azure-connector wi create-tasks <parent-url> --plan <file.json> [--assignee <email>] [--activity <name>] [--field <Ref>=<v>]... [--yes]   # every Task of the plan; previews unless --yes
-   azure-connector wi attachments <wi-url>
-   azure-connector wi attach      <wi-url> <file> [--name <n>] [--comment "<text>"] [--allow-duplicate] [--yes] [--json]
+  azure-connector wi attachments <wi-url>
+  azure-connector wi attach      <wi-url> <file> [--name <n>] [--comment "<text>"] [--allow-duplicate] [--yes] [--json]
                                    # upload a local file and link it; DRY RUN unless --yes. --name renames it on the item; a name already on the item is refused (Azure would keep both)
-   azure-connector wi detach      <wi-url> <index|name> [--yes] [--json]
+  azure-connector wi detach      <wi-url> <index|name> [--yes] [--json]
                                    # remove an attachment from the item; DRY RUN unless --yes. The file stays in the item's history
-   azure-connector wi download    <wi-url> [<index|name>] [--out <dir>]
-  azure-connector wi updates     <wi-url> [--field <ref>] [--all-fields] [--time-in-state] [--entered "<State>"] [--json]
+  azure-connector wi download    <wi-url> [<index|name>] [--out <dir>]
+  azure-connector wi updates     <wi-url> [--field <ref>] [--all-fields] [--time-in-state] [--entered "<State>"] [--json]   # alias: wi history
                                    # how the item MOVED (default field: System.State). The work item itself only carries its current state.
   azure-connector wi updates     --ids <a,b,c|@file> --project <p> [--field <ref>] [--json]   # bulk: one TSV row per transition, across many items
-  azure-connector wi relations   <wi-url|id> [--type pr,commit,parent,child,related,attachment,hyperlink,branch,build] [--json]   # typed links, vstfs URLs decoded (pr/commit ids usable directly)
+  azure-connector wi relations   <wi-url|id> [--type pr,commit,parent,child,related,attachment,hyperlink,branch,build] [--no-resolve] [--json]   # typed links, vstfs URLs decoded (pr/commit ids usable directly); --no-resolve keeps repo GUIDs
   azure-connector wi relations   --ids <a,b,c|@file> --project <p> [--type pr] [--json]   # bulk: one TSV row per relation (200 ids per API call) — step 1 of ticket→code
 
-   azure-connector wiki list --project <project> [--org <org>]          # list wikis in a project
-   azure-connector wiki pages --project <project> --wiki <wikiIdOrName> [--org <org>]  # list wiki pages
-   azure-connector wiki get --project <project> --wiki <wikiIdOrName> --page <path> [--org <org>]  # get page content (markdown)
+  azure-connector wiki list --project <project> [--org <org>]          # list wikis in a project
+  azure-connector wiki pages --project <project> --wiki <wikiIdOrName> [--org <org>]  # list wiki pages
+  azure-connector wiki get --project <project> --wiki <wikiIdOrName> --page <path> [--org <org>]  # get page content (markdown)
 
   azure-connector build list  --project <p> [--branch <b>] [--definition <id|name>] [--repo <r>] [--top <n>] [--json]  # recent builds, newest first
   azure-connector build last  --project <p> [--branch <b>] [--definition <id|name>] [--repo <r>]                       # most-recent build (full detail + variables)
-  azure-connector build rerun [<buildId>] --project <p> [--branch <b>] [--definition <id|name>] [--repo <r>] [--yes]   # re-queue a build with the SAME config/variables
+  azure-connector build rerun [<buildId>] --project <p> [--branch <b>] [--definition <id|name>] [--repo <r>] [--yes] [--wait] [--timeout <min>]   # re-queue a build with the SAME config/variables
                                    # generic across pipelines: replays the build's parameters + templateParameters (empty for pipelines without variables)
                                    # without <buildId>, re-runs the latest build matching the filters; previews by default, --yes to queue; --branch re-runs the same config on another ref
                                    # --wait follows the new build to the end (exit 1 unless it succeeds)
@@ -4137,6 +4154,12 @@ Usage:
                                    # default pool: "Azure Pipelines"; --builds marks the position of your builds; a job whose build is
                                    # already completed/cancelling is flagged GHOST (stop it with build cancel --stages)
 
+
+Flags on every command:
+  --profile <name> / --org <org> / --project <p> / --repo <r>   pick the org, and the project/repo a bare id belongs to
+  An unknown or misspelled flag exits 1 before anything runs (with a "did you mean" hint); --no-strict-flags
+  turns that into a warning, for unattended pipelines only. A command marked "previews unless --yes" writes nothing
+  without --yes; one that lists [--dry-run] writes unless you pass it.
 
 Configuration (in priority order):
   1. Env vars: AZURE_PAT, AZURE_ORG, AZURE_PROJECT, AZURE_BASE_URL, AZURE_PROFILE, AZURE_PAT_VALID_TO, AZURE_PAT_NAME, AZURE_PAT_WARN_DAYS, AZURE_PREFLIGHT
@@ -4168,7 +4191,7 @@ Examples:
   azure-connector pr reply https://dev.azure.com/.../pullrequest/123 42 --body-file ./reply.md
   azure-connector pr edit-comment https://dev.azure.com/.../pullrequest/123 42 --body-file ./review.md
   azure-connector wi get https://dev.azure.com/contoso/Platform/_workitems/edit/62576
-  azure-connector wi comment https://dev.azure.com/.../edit/62576 --body-file ./comment.html
+  azure-connector wi comment https://dev.azure.com/.../edit/62576 --body-file ./comment.md
   azure-connector wi attachments https://dev.azure.com/.../edit/62576
   azure-connector wi download https://dev.azure.com/.../edit/62576 1 --out /tmp
   azure-connector build last  --project Platform --branch features/1234-new-widget --definition web-ui
@@ -4178,7 +4201,7 @@ Examples:
 
 Comment file formats:
   PR comments  — Markdown file (headers, lists, bold, code blocks work).
-  WI comments  — HTML file (<br>, <b>, <ul><li>, <pre> work; Markdown is not rendered).
+  WI comments  — Markdown or HTML file: --markdown converts it, --html stores it as written; neither: detected (see wi comment).
 `);
 }
 

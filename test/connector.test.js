@@ -107,10 +107,10 @@ test('normalizeAzureRepoPath: null/true short-circuit', () => {
 
 // ── parseUrl ──────────────────────────────────────────────────────────────────
 test('parseUrl: pull request', () => {
-  const p = parseUrl('https://dev.azure.com/contoso/Fabrikam/_git/Fabrikam-SVC-CRM/pullrequest/21371');
+  const p = parseUrl('https://dev.azure.com/contoso/Fabrikam/_git/Fabrikam-SVC-BILLING/pullrequest/21371');
   assert.strictEqual(p.type, 'pr');
   assert.strictEqual(p.project, 'Fabrikam');
-  assert.strictEqual(p.repo, 'Fabrikam-SVC-CRM');
+  assert.strictEqual(p.repo, 'Fabrikam-SVC-BILLING');
   assert.strictEqual(p.prId, 21371);
 });
 
@@ -266,19 +266,19 @@ test('markdownToHtml: drops the opening-fence info string', () => {
 });
 
 // ── links ─────────────────────────────────────────────────────────────────────
-const SETUP = 'https://setup.example.com/?route=registerManager%3AversionRegister%3Aedit-d2b4';
+const SETUP = 'https://setup.example.com/?route=releases%3Aedit-d2b4';
 
 test('markdownToFieldHtml: a markdown link becomes an anchor, in a list item too', () => {
-  const html = markdownToFieldHtml(`- **ELBR:** [6.1.48-prd-el](${SETUP})\n- ver [o PR](https://x/pr/1).`);
-  assert.ok(html.includes(`<a href="${SETUP}">6.1.48-prd-el</a>`), html);
+  const html = markdownToFieldHtml(`- **REGION-A:** [6.1.48-prod-a](${SETUP})\n- ver [o PR](https://x/pr/1).`);
+  assert.ok(html.includes(`<a href="${SETUP}">6.1.48-prod-a</a>`), html);
   assert.ok(html.includes('<a href="https://x/pr/1">o PR</a>.'));
   assert.ok(!/LINK\d/.test(html), 'no leftover placeholder');
   assert.doesNotThrow(() => assertRenderableFieldValue(html), 'the write guard accepts it');
 });
 
 test('markdownToFieldHtml: inline code inside the link text renders as code', () => {
-  const html = markdownToFieldHtml(`[\`6.1.48-prd-el\`](${SETUP})`);
-  assert.ok(html.includes(`<a href="${SETUP}"><code>6.1.48-prd-el</code></a>`), html);
+  const html = markdownToFieldHtml(`[\`6.1.48-prod-a\`](${SETUP})`);
+  assert.ok(html.includes(`<a href="${SETUP}"><code>6.1.48-prod-a</code></a>`), html);
 });
 
 test('markdownToFieldHtml: an inline <a href> is kept as a tag, not escaped', () => {

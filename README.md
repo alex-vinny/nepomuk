@@ -391,8 +391,8 @@ comments are left out in both forms; system threads (votes, pushes) stay, with
 ```bash
 # By repo URL, or --project/--repo; filter by status/target/date; --json for machine output
 node index.js pr list <repo-url>
-node index.js pr list --project Platform --repo svc-crm --status completed --since 2026-06-01
-node index.js pr list --project Platform --repo ui-crm --status active --target releases/rc/202607_1 --top 20 --json
+node index.js pr list --project Platform --repo svc-billing --status completed --since 2026-06-01
+node index.js pr list --project Platform --repo ui-billing --status active --target releases/rc/202607_1 --top 20 --json
 ```
 
 `--status` = `active|completed|abandoned|all` (default `completed`). `--since <YYYY-MM-DD>` filters
@@ -490,7 +490,7 @@ parent comment (default 1). Markdown body, `--body-file` only.
 > ⚠️ **Azure does not check that the thread belongs to the PR in the URL.** A thread id from another PR is accepted
 > and the reply lands on that other PR, silently (seen twice: replies posted on another team's PR). Take the id from
 > `pr comments` of the same PR right before replying. The same holds for `edit-comment` and any raw PATCH on a thread.
-> `pr reply` (single and `--batch`), `pr edit-comment`, `pr close-thread` and `pr thread-status` check it for you: a
+> `pr reply` (single and `--batch`), `pr edit-comment`, `pr close-thread`, `pr thread-status` and `pr delete-thread` check it for you: a
 > thread that is not in the PR's own listing is refused before anything is written.
 
 ##### Answer several threads at once (`--batch`)
@@ -755,7 +755,7 @@ node index.js wi link <wi-url|id> --no-type  # omit the [Bug] tag
 Prints one line, ready to paste into a review or a report:
 
 ```
-[Pull Request 22838](https://dev.azure.com/contoso/Platform/_git/svc-kanban/pullrequest/22838 "https://dev.azure.com/contoso/platform/_git/svc-kanban/pullrequest/22838"): [svc-kanban][PBI 67209] Fix chat ordering
+[Pull Request 22838](https://dev.azure.com/contoso/Platform/_git/svc-orders/pullrequest/22838 "https://dev.azure.com/contoso/platform/_git/svc-orders/pullrequest/22838"): [svc-orders][PBI 67209] Fix list ordering
 ```
 
 Both are **read-only**. The point is that the project is *resolved*, never assumed: for a
@@ -1471,7 +1471,7 @@ values" from that project's process.
 Example — break a PBI into child tasks:
 ```bash
 node index.js wi create-task https://dev.azure.com/contoso/MyBoard/_workitems/edit/64898 \
-  "[A] CrmJobService: TimerTrigger" --estimate 4 --desc "Create the TimerTrigger function..." --yes
+  "[A] BillingJobService: TimerTrigger" --estimate 4 --desc "Create the TimerTrigger function..." --yes
 ```
 
 #### Create the Tasks of a plan
@@ -2125,9 +2125,11 @@ the author e-mail, which commands accept `--json`, and the CLI end to end agains
 an ephemeral port — the preview writes nothing, `--yes` writes once and reads the PR back, a vote
 Azure did not keep is a failure, and `--json` on a text-only command is refused before any request.
 
-`pr-threads.test.js` covers `pr thread-status`, `pr reply --batch` and `pr edit-comment --append`
-against a fake Azure that, like the real one, accepts a thread id of another PR: an invalid status
-makes no request, the preview writes nothing, `--yes` writes once and reads the thread back, a
-foreign thread is refused, one bad batch item or a moved head posts nothing, a failure mid-batch
+`pr-threads.test.js` covers `pr thread-status`, `pr reply --batch`, `pr edit-comment --append` and
+`pr delete-thread` against a fake Azure that, like the real one, accepts a thread id of another PR: an
+invalid status makes no request, the preview writes nothing, `--yes` writes once and reads the thread
+back, a foreign thread is refused, one bad batch item or a moved head posts nothing, a failure mid-batch
 lists what landed, the batch writes nothing without `--yes`, `--append` keeps the original text,
-and `pr reply`, `pr edit-comment` and `pr close-thread` refuse a thread of another PR.
+`pr reply`, `pr edit-comment` and `pr close-thread` refuse a thread of another PR, and `delete-thread`
+refuses another person's comment and does not close the thread when the delete fails. It also checks
+that `--help` names every subcommand the dispatcher accepts.
