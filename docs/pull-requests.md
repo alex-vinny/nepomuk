@@ -88,8 +88,8 @@ comments are left out in both forms; system threads (votes, pushes) stay, with
 `commentType: "system"`.
 
 > `--json` is refused on commands that only print text (`pr diff`, `wi comments`, `whoami`…):
-> it used to be accepted there and ignored, so the output did not parse. The error lists the
-> commands that do emit JSON.
+> accepted and ignored, it would hand a parser text. The error lists the commands that do emit
+> JSON.
 
 ---
 
@@ -98,12 +98,13 @@ comments are left out in both forms; system threads (votes, pushes) stay, with
 ```bash
 # By repo URL, or --project/--repo; filter by status/target/date; --json for machine output
 node index.js pr list <repo-url>
-node index.js pr list --project Platform --repo svc-crm --status completed --since 2026-06-01
-node index.js pr list --project Platform --repo ui-crm --status active --target releases/rc/202607_1 --top 20 --json
+node index.js pr list --project Platform --repo api --status completed --since 2026-06-01
+node index.js pr list --project Platform --repo web --status active --target releases/rc/202607_1 --top 20 --json
 ```
 
 `--status` = `active|completed|abandoned|all` (default `completed`). `--since <YYYY-MM-DD>` filters
-client-side by closed/creation date. Useful for finding a PR by branch/date or harvesting recent PRs.
+client-side by closed/creation date. `--top <n>` caps how many are fetched (default 50).
+Useful for finding a PR by branch/date or harvesting recent PRs.
 
 ---
 
@@ -122,7 +123,7 @@ node index.js pr comment <pr-url> --body-file ./inline-comment.md --file /src/Se
 
 > **PR comments require `--body-file`.** Inline text arguments are not supported because shells mangle markdown, backslashes, and newlines. The file must contain **Markdown**; Azure DevOps PR discussion threads render Markdown natively (headers, lists, bold, inline code, code blocks).
 >
-> **Self-correcting inline anchor.** For inline comments, the tool validates the anchor against the PR's **latest iteration** before posting: it auto-corrects the file path's casing/leading slash, picks the correct side (**right** for added/edited lines, **left** for deleted lines), and **refuses a line that doesn't exist** with a clear message (re-run your diff with `--force` and try again). Use `--dry-run` to preview where a comment would land without posting. Pass `--no-validate` to skip validation and post blindly (legacy behavior).
+> **Self-correcting inline anchor.** For inline comments, the tool validates the anchor against the PR's **latest iteration** before posting: it auto-corrects the file path's casing/leading slash, picks the correct side (**right** for added/edited lines, **left** for deleted lines), and **refuses a line that doesn't exist** with a clear message (re-read the PR diff and use the new right-hand line numbers). Use `--dry-run` to preview where a comment would land without posting. Pass `--no-validate` to skip validation and post blindly.
 >
 > Line numbers are the **new (right-hand) file** line numbers — the same ones `pr diff` prints.
 >
@@ -195,7 +196,7 @@ when answering a reviewer. Thread ids come from `pr comments`. `--comment <n>` s
 parent comment (default 1). Markdown body, `--body-file` only.
 
 > ⚠️ **Azure does not check that the thread belongs to the PR in the URL.** A thread id from another PR is accepted
-> and the reply lands on that other PR, silently (seen twice: replies posted on another team's PR). Take the id from
+> and the reply lands on that other PR, silently. Take the id from
 > `pr comments` of the same PR right before replying. The same holds for `edit-comment` and any raw PATCH on a thread.
 > `pr reply` (single and `--batch`), `pr edit-comment`, `pr close-thread` and `pr thread-status` check it for you: a
 > thread that is not in the PR's own listing is refused before anything is written.
@@ -275,6 +276,18 @@ Anything else exits 1 before any request. Without `--yes` nothing is written. A 
 not on the PR in the URL is refused — Azure itself would PATCH whichever PR owns it. After the
 write the thread is read back, and a status Azure did not keep is an error. Asking for the
 status the thread already has changes nothing. Use this instead of `raw PATCH` on a thread.
+
+### Close or delete a thread
+
+```bash
+node index.js pr close-thread <pr-url> <threadId>                 # mark it closed
+node index.js pr delete-thread <pr-url> <threadId> [--comment <n>]  # delete a comment (default 1), then close the thread
+```
+
+Both write at once, with no preview. `close-thread` refuses a thread that is not in the PR's
+own listing. `delete-thread` reports a failed delete as a warning and still closes the thread;
+it does **not** check that the thread belongs to the PR, so take the id from `pr comments` of
+the same PR.
 
 ---
 
@@ -462,7 +475,7 @@ node index.js wi link <wi-url|id> --no-type  # omit the [Bug] tag
 Prints one line, ready to paste into a review or a report:
 
 ```
-[Pull Request 22838](https://dev.azure.com/contoso/Platform/_git/svc-kanban/pullrequest/22838 "https://dev.azure.com/contoso/platform/_git/svc-kanban/pullrequest/22838"): [svc-kanban][PBI 67209] Fix chat ordering
+[Pull Request 22838](https://dev.azure.com/contoso/Platform/_git/api/pullrequest/22838 "https://dev.azure.com/contoso/platform/_git/api/pullrequest/22838"): [api][PBI 67209] Fix chat ordering
 ```
 
 Both are **read-only**. The point is that the project is *resolved*, never assumed: for a

@@ -152,10 +152,10 @@ from the project you passed or have saved. An explicit `--project` still wins.
 
 This is not cosmetic. A work item id is unique across the org, so Azure happily answers a comment
 call sent through the *wrong* project's endpoint — and then resolves anything the body references
-inside that wrong project. A comment carrying an attachment url used to die with
-`Sequence contains no elements` **after** storing the comment, because the attachment lived in the
-item's real project. The same mismatch also made the field-routing gate read the wrong project's
-work-item type definition.
+inside that wrong project. A comment carrying an attachment url sent that way dies with
+`Sequence contains no elements` **after** storing the comment, because the attachment lives in the
+item's real project. The same mismatch would also make the field-routing gate read the wrong
+project's work-item type definition.
 
 ### A failed comment write may already have been written
 
@@ -294,7 +294,7 @@ node index.js wi edit-comment <wi-url> <commentId> --body-file ./update.html --h
 node index.js wi edit-comment <wi-url> <commentId> --body-file ./update.md
 ```
 
-Edits require `--body-file` with Markdown, or HTML with `--html` (same rules and read-back check as `wi comment`). Inline text arguments are not supported. Get `<commentId>` from `wi comments --ids`, and grab the current HTML with `wi comments --raw` so you can edit it minimally. Preserve the same HTML tags listed above.
+Edits require `--body-file` with Markdown, or HTML with `--html` (same rules, read-back check, `--attach-images` and `--mention` as `wi comment`). There is no `--dry-run`: the edit is written at once. Inline text arguments are not supported. Get `<commentId>` from `wi comments --ids`, and grab the current HTML with `wi comments --raw` so you can edit it minimally. Preserve the same HTML tags listed above.
 
 ---
 
@@ -323,8 +323,10 @@ node index.js wi set-state <wi-url> "Done" --field "Custom.Outcome=Fixed" --fiel
 
 Sets `System.State`. The value must be one of the states that work item type actually defines
 (a custom process can name them anything — `To Do`, `In Progress`, `Code Review`, `Done`, …)
-or the API rejects it. A rejected transition is preflighted and reports the blocking field
-and its allowed values rather than a bare rule error.
+or the API rejects it. The transition is preflighted with `validateOnly=true` (nothing written),
+and a rejection reports the blocking field and its allowed values rather than a bare rule error.
+`--dry-run` stops after the preflight; `--no-preflight` skips it; `--type <wit>` gives the type for
+the allowed-values lookup instead of reading it from the item.
 
 ---
 
@@ -462,16 +464,14 @@ node index.js wi create-task <parent-url> "<title>" \
   [--estimate <hours>] [--desc "<text>"] [--assignee <email>] [--activity <name>] [--field <Ref>=<value>]... [--yes]
 ```
 
-**Previews unless `--yes`** (since 2026-10-27 — it used to create on the spot, and an agent
-that only meant to check left a Task behind).
+**Previews unless `--yes`**, so an agent that only meant to check leaves no Task behind.
 
 Creates a `Task` linked as a child (`System.LinkTypes.Hierarchy-Reverse`) of the
 parent work item (PBI/Bug). The new Task **inherits the parent's Area Path,
 Iteration Path, and Assignee** unless `--assignee` overrides it.
 The Task is created in the **parent's own project** (`System.TeamProject`), also for a bare
-id: until 2026-11-11 a bare id created it in the configured default project (`create-tasks` too),
-which put the child in another project or failed with an Activity "not in the list of supported
-values" from that project's process.
+id (`create-tasks` too). The configured default project would put the child in another project,
+or fail with an Activity "not in the list of supported values" from that project's process.
 
 - `--estimate <hours>` sets both `OriginalEstimate` and `RemainingWork` (hours).
 - `--field <Ref>=<value>` (repeatable; on `create-tasks` it applies to every Task) sets any
@@ -490,7 +490,7 @@ node index.js wi create-task https://dev.azure.com/contoso/MyBoard/_workitems/ed
 ## Create the Tasks of a plan
 
 ```bash
-node index.js wi create-tasks <parent-url|id> --plan <file.json> [--assignee <email>] [--activity <name>] [--yes]
+node index.js wi create-tasks <parent-url|id> --plan <file.json> [--assignee <email>] [--activity <name>] [--field <Ref>=<value>]... [--yes]
 ```
 
 Breaks a PBI into estimated Tasks from one file. The plan is a list of tasks, or an object

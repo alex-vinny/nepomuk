@@ -71,7 +71,10 @@ node index.js wi set-field <wi-url> <fieldRef> --body-file <path> --allow-hidden
 > **`field` profile**: no `style=` attribute anywhere and every pipe table rendered as a `<ul>`,
 > because the work-item form strips inline styles and renders tables inconsistently. This is a
 > *different* profile from the one `wi comment` uses (which keeps a styled `<table>` — the
-> discussion pane renders that fine). Same source, two surfaces, two outputs.
+> discussion pane renders that fine). Same source, two surfaces, two outputs. The body is read
+> the way `wi comment` reads one: clean HTML passes as written, Markdown is converted, and a body
+> that is neither, or a whole HTML page, is refused before any request (drop `--from-markdown` to
+> store it as HTML).
 >
 > **Links:** `[text](https://…)` becomes `<a href>` (in both profiles), and an inline
 > `<a href="https://…">text</a>` written in the Markdown is kept as a tag instead of being escaped
@@ -120,7 +123,8 @@ Nothing is written on a failed verdict; `--force` proceeds anyway.
 > `/revisions/{n}`, `/updates` (`oldValue`/`newValue`) and `?asOf=` return a long text cut at
 > exactly **8192 characters** (characters, not bytes). The live baseline `--verify` reads is
 > therefore always complete. An `--against` baseline at exactly 8192 characters may have been
-> copied out of the history, so fact-loss checking is **skipped** for it and said so loudly.
+> copied out of the history, so fact-loss checking is **skipped** for it, said so loudly, and
+> the verdict fails (nothing is written without `--force`).
 > `wi updates --all-fields` marks such values `[cut at 8192 chars by the history]`. Keep a full
 > copy before overwriting a long field: the history will not give it back.
 

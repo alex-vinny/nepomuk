@@ -138,6 +138,10 @@ A PAT is scoped to one Azure DevOps org, so multi-org support is one profile per
 `patEnv` in a profile names an environment variable to read the PAT from at runtime, so
 no secret sits on disk. Prefer it when a secret store is available.
 
+`generatedBlocks` in the config file, and in an optional `generated-blocks.json` next to
+`index.js` (both lists are merged), names the `{ name?, start, end }` marker pairs that
+`wi set-field` keeps intact (§6). With neither, there is nothing to check.
+
 ### 4.3 Files written
 
 | Path | Contents |
@@ -164,7 +168,8 @@ Every HTTP call retries transient failures with exponential backoff (~0.5s → 1
 - **Never retried:** `401` and `203`, and every other `4xx`. A bad PAT will not fix
   itself, and `203` matters because it is below 400 and would otherwise parse as success.
 
-All calls use API version `7.1`.
+All calls use API version `7.1`, or its preview where Azure has no released version: work item
+comments `7.1-preview.3`, policy evaluations and build stages `7.1-preview.1`.
 
 ---
 
@@ -201,8 +206,8 @@ effect the moment it is invoked.**
 | `config` (no flags), `pat check`, `whoami` | no | — |
 | `raw` | **depends on `<METHOD>`**; `raw GET --out <file>` writes only that local file | none — `raw POST/PATCH/PUT/DELETE` writes immediately. `--out` is GET-only (other methods refused before the request); a binary response without `--out` exits 1 and prints nothing |
 | `create-repo` | **yes** | none |
-| `sprints`, `repo list|get|refs` | no | — |
-| `pr get|list|diff|comments|timeline|link|attachments` | no | — |
+| `sprints`, `repo list\|get\|refs` | no | — |
+| `pr get\|list\|diff\|comments\|timeline\|link\|attachments` | no | — |
 | `pr create` | **yes** | none |
 | `pr comment` | **yes** | `--dry-run`; also `--expect-head`, duplicate detection, anchor validation; a local image in the body is refused unless `--attach-images` |
 | `pr comment --batch` | **yes** | `--dry-run`; all-or-nothing validation; a local image is refused (no upload in a batch) |
@@ -214,7 +219,7 @@ effect the moment it is invoked.**
 | `pr thread-status` | **yes** | **requires `--yes`**; previews otherwise. Refuses a thread that is not in the PR's own thread listing; reads the thread back after the write |
 | `pr complete` | **yes** | **requires `--yes`**; previews otherwise. Refuses an inactive/draft/conflicting PR, pending policies without `--bypass`/`--auto`, and `--bypass` over a negative vote without `--force`; checks the 4000-char completion-options cap in the preview |
 | `pr vote` | **yes** — the PAT identity's vote | **requires `--yes`**; previews otherwise. Refuses an inactive PR and, with `--expect-head`, a moved head; reads the PR back after the write |
-| `wi get|search|fields|field|layout|comments|updates|relations|missing|link` | no | — |
+| `wi get\|search\|fields\|field\|layout\|comments\|updates\|relations\|missing\|link` | no | — |
 | `wi set-field` | **yes** | `--dry-run`, `--verify`, and always-on guards: form placement (the field must be shown on the item's own form: hidden, or absent long text, is refused; `--allow-hidden` overrides), render (markup the form drops), configured generated-block markers kept intact (`generatedBlocks` in the config or `generated-blocks.json`), personal-data-shaped text (CPF, phone, e-mail; kind and count only). `--force` overrides |
 | `wi set-state` | **yes** | `--dry-run` + always-on rule preflight |
 | `wi complete` | **yes** | `--dry-run`; always-on hours guard of §8.10 (type fields + rule preflight, with or without `--state`); `--no-preflight` skips it |
@@ -223,14 +228,14 @@ effect the moment it is invoked.**
 | `wi delete-comment` | **yes** | none |
 | `wi set-estimate` | **yes** | `--dry-run`; always-on hours guard of §8.10; `--no-preflight` skips it |
 | `wi link-pr` | **yes** | none |
-| `wi add-link` | **yes** | **requires `--yes`**; previews otherwise. Same-level hierarchy guard (§8.7) on `--type parent|child` |
+| `wi add-link` | **yes** | **requires `--yes`**; previews otherwise. Same-level hierarchy guard (§8.7) on `--type parent\|child` |
 | `wi relink`, `wi unlink` | **yes** | **requires `--yes`**; previews otherwise. One PATCH pinned to the revision it was read at; `relink` to parent/child runs the hierarchy guard |
 | `wi create-task`, `wi create-tasks` | **yes** | **requires `--yes`**; previews otherwise (`create-tasks` validates the whole plan first). Hierarchy guard on the parent; render, personal-data and picklist checks as `wi create` |
 | `wi create` | **yes** | **requires `--yes`**; previews otherwise. Before the preview: render guard and personal-data check on every field, picklist check of each `--field` (`--no-validate` skips), and Azure's rules on the exact patch with `validateOnly=true` (creates nothing; `--no-preflight` skips). Hierarchy guard on `--parent`. `--force` overrides the content checks |
 | `wi attach` | **yes** | **requires `--yes`**; previews otherwise |
 | `wi detach` | **yes** | **requires `--yes`**; previews otherwise, and the PATCH is pinned to the revision it was read at |
-| `wiki list|pages|get` | no | — |
-| `build list|last` | no | — |
+| `wiki list\|pages\|get` | no | — |
+| `build list\|last` | no | — |
 | `build rerun` | **yes — triggers CI** | **requires `--yes`**; previews otherwise |
 | `build queue` | **yes — triggers CI** | **requires `--yes`**; previews otherwise |
 | `build wait` | no | — |
@@ -295,7 +300,7 @@ surfaces sanitize differently:
 | `field` | `wi set-field --from-markdown`, and `wi comment --field <ref>` | Emits **no** `style=` anywhere and renders every pipe table as a `<ul>`, one `<li>` per row, because the form strips inline styles and renders tables inconsistently. |
 
 Supported Markdown: `##`/`###`/`####` headings, `**bold**` (may span one newline, never a
-blank line), `` `inline code` ``, `-` and `1.` lists (nested by indentation: an indented item opens a sub-list under the item above; an indented line that is not an item is a hard-wrap continuation), `>` quotes, `---` rules, fenced code
+blank line), `` `inline code` `` (kept literal), `[text](url)` links (`http(s)` and `mailto` only; a written `<a href>` is kept), `-` and `1.` lists (nested by indentation: an indented item opens a sub-list under the item above; an indented line that is not an item is a hard-wrap continuation; a numbered list keeps its first number), `>` quotes, `---` rules, fenced code
 blocks, and GFM pipe tables. Tables require a leading and trailing `|` on every row plus a
 delimiter row (`|---|:--:|---:|`, which also sets alignment) — so prose containing a stray
 `|` is never mistaken for a table. A `|` inside inline code is content; elsewhere in a
@@ -344,8 +349,9 @@ Ten independent checks. Each one exists because the failure it prevents is silen
 ### 8.1 Always on: the render guard
 
 `assertRenderableFieldValue` refuses a **multi-line** field value carrying markup the form
-will not render: inline `style=`, `<table>`, raw Markdown headings/bold/bullets, code
-fences, emoji. Each rejection names a remedy.
+will not render: inline `style=`, `<table>`, raw Markdown headings/bold/bullets/numbered
+lists/inline code/links, plain-text paragraphs with no tag at all, code fences, emoji. Each
+rejection names a remedy.
 
 It lives in `lib/workitem.js`, not in the CLI, and runs inside `setField()`. A one-off
 script calling the library directly is therefore covered too — a guard that exists only
@@ -370,11 +376,13 @@ change does not read as a content change:
 Losing one of three identical numbers still fails. The baseline is the **live field value**
 by default, or a local file with `--against` (for an offline report or wiki page).
 
-> **The truncation trap.** Azure silently truncates a long field value at exactly 8192
-> bytes. A baseline that comes back at exactly that length is almost certainly cut, so
-> fact-loss checking is **skipped** and called out loudly on stderr — comparing against a
-> cut value would invent losses and the check would lie with confidence. Read the field in
-> a browser before overwriting it.
+> **The history cut.** The *current* value of a field is stored and returned whole, so the
+> live baseline is complete. Azure's **history** (`/revisions/{n}`, `/updates`, `?asOf=`)
+> returns long text cut at exactly **8192 characters**. An `--against` baseline of exactly
+> that length was probably copied out of the history, so fact-loss checking is **skipped**,
+> called out loudly on stderr, and the verdict fails — comparing against a cut value would
+> invent losses and the check would lie with confidence. `wi updates --all-fields` marks such
+> values `[cut at 8192 chars by the history]`.
 
 A failed verdict writes nothing; `--force` proceeds anyway.
 
@@ -495,6 +503,9 @@ So a dry run never promises a write the board would refuse; its first line says
 ## 9. Command reference
 
 Flags are listed per command. `--json` always means "machine-readable on stdout".
+`--profile <name>` works on every command (§4.1). `--org <org>` overrides the organisation on
+`pr list`, `pr timeline --repo`, `build *`, `pool queue`, `wiki *`, `wi create` and the bare ids of
+`wi add-link` / `relink` / `unlink`.
 
 ### 9.1 Configuration and identity
 
@@ -534,22 +545,22 @@ Flags are listed per command. `--json` always means "machine-readable on stdout"
 | `pr create <repo-url\|pullrequestcreate-url>` | `--title` (**required**), `--source`, `--target` (**required**), `--desc`, `--desc-file`, `--body-file`, `--work-items <ids>`, `--draft` | Branches may come from a `pullrequestcreate` URL instead of flags. `--work-items` is a comma list, linked as ArtifactLink. **`--target` has no default** — the repo's default branch is deliberately not used as a fallback, and it is not always `main`. Description is capped at **4000 characters**, validated before the call. **Writes.** |
 | `pr diff <url\|id>` | `--project`, `--repo`, `--full` (alias `--content`), `--patch` (no-op) | Prints the changed-file list, then a unified diff per file. `--full` dumps each changed file's whole contents from the source branch instead. Line numbers in the diff are the right-hand ones `pr comment --line` expects. |
 | `pr comments <url\|id>` | `--project`, `--repo`, `--json` | Lists active threads with author, date, file location and content. Source of `<threadId>`. `--json` emits `[{id, status, filePath, line, publishedDate, comments: [{id, parentCommentId, author, publishedDate, commentType, content}]}]`; `author` is the display name — the e-mail Azure returns is not copied. Deleted threads/comments are left out; system threads stay. |
-| `pr comment <url\|id>` | `--body-file` (**required**), `--file`, `--line`, `--dry-run`, `--expect-head <sha>`, `--allow-duplicate`, `--no-validate`, `--batch <manifest>` | See §8.3–8.5. Markdown body. `--line` is a right-hand file line number. **Writes.** |
+| `pr comment <url\|id>` | `--body-file` (**required**), `--file`, `--line`, `--dry-run`, `--expect-head <sha>`, `--allow-duplicate`, `--no-validate`, `--attach-images`, `--batch <manifest>` | See §8.3–8.5. Markdown body. `--line` is a right-hand file line number. **Writes.** |
 | `pr reply <url\|id> <threadId>` | `--body-file` (**required**), `--comment <n>` (parent, default 1), `--attach-images`, `--dry-run` | Replies inside an existing thread. Azure does not check that the thread is the PR's, so the command does: a thread missing from this PR's listing exits 1 before any upload or post. **Writes.** |
 | `pr reply <url\|id> --batch <manifest>` | `--expect-head <sha>`, `--yes`, `--dry-run` | Several replies, all validated before the first post. See below. **Writes only with `--yes`.** |
 | `pr edit-comment <url\|id> <threadId>` | `--body-file` (**required**), `--comment <n>` (default 1), `--append`, `--attach-images`, `--dry-run` | Edits in place. A thread missing from this PR's listing exits 1 before any write. Without `--append` the body **replaces** the comment. With `--append` the comment is read first (from that listing) and the body is added at its **end**, after one blank line; `--dry-run` prints the whole resulting text. Without `--comment` it is comment 1 either way. **Writes.** |
-| `pr set-desc <url\|id> ["<text>"]` | `--body-file`, `--title`, `--attach-images`, `--dry-run` | Replaces description and/or renames. Use it to resync a description after later commits change the implementation. Same 4000-character cap, counted **with** the image urls. **Writes.** |
+| `pr set-desc <url\|id> ["<text>"]` | `--body-file`, `--title`, `--target <branch>`, `--base-file <path>`, `--attach-images`, `--dry-run` | Replaces description and/or renames. Use it to resync a description after later commits change the implementation. Same 4000-character cap, counted **with** the image urls. `--target` retargets the PR (short name or `refs/heads/…`); a branch that does not exist in the PR's repo is refused before any write, `--dry-run` included. `--base-file` is the copy of the description you edited: if the live description differs from it (CRLF and trailing spaces aside), nothing is written and the first different line is named. A completed PR rejects the update (`TF401181`). **Writes.** |
 | `pr attachments <url\|id>` | `--project`, `--repo`, `--json` | Index, name, date, author name, url. The author e-mail Azure returns is not printed, not even in `--json`. |
 | `pr attach <url\|id> <file>` | `--name <n>`, `--yes`, `--json` | Uploads the file as a PR attachment and prints the url plus a ready `![name](url)` line. **Previews unless `--yes`.** See below. **Writes.** |
 | `pr abandon <url\|id>` | `--project`, `--repo` | Soft close. Branches remain. **Writes, no dry-run.** |
 | `pr complete <url\|id>` | `--strategy noFastForward\|squash\|rebase\|rebaseMerge`, `--delete-source-branch`, `--transition-work-items`, `--message-file`, `--bypass "<reason>"`, `--auto`, `--expect-head`, `--force`, `--yes` | Merges the PR, pinned to the previewed head. Without `--yes` prints votes, blocking policies not approved and the options. `--bypass` needs the branch permission; `--auto` arms auto-complete instead. Work items are **not** transitioned unless asked. Completion options over **4000** chars (JSON-encoded) are refused by Azure: the preview prints the length, a default message that does not fit drops the description (title + work items), a `--message-file` that does not fit is refused. **Writes only with `--yes`.** |
 | `pr vote <url\|id> <vote>` | `--expect-head <sha>`, `--yes`, `--project`, `--repo` | `<vote>` is `10`/`approve`, `5`/`approve-with-suggestions`, `0`/`reset`, `-5`/`wait-for-author`, `-10`/`reject`; anything else exits 1. Sets the vote of the PAT's identity (`pat check` shows it), adding it as reviewer if needed. Without `--yes` prints the current and new vote. Refuses an inactive PR and a head that moved past `--expect-head`. The same vote again is a no-op. After the write the PR is read back; a vote Azure did not keep exits 1. **Writes only with `--yes`.** |
-| `pr delete-thread <url\|id> <threadId>` | `--comment <n>` (default 1) | Deletes the comment, then closes the thread. A failed delete is a warning; the close still runs. **Writes, no dry-run.** |
+| `pr delete-thread <url\|id> <threadId>` | `--comment <n>` (default 1) | Deletes the comment, then closes the thread. A failed delete is a warning; the close still runs. Unlike `close-thread`, it does **not** check that the thread is in this PR's listing. **Writes, no dry-run.** |
 | `pr close-thread <url\|id> <threadId>` | — | Marks the thread closed. A thread missing from this PR's listing exits 1 with nothing written. **Writes, no dry-run.** |
 | `pr thread-status <url\|id> <threadId> <status>` | `--yes`, `--project`, `--repo` | `<status>` is `active`, `fixed`, `wontFix`, `closed`, `byDesign` or `pending` (any case); anything else exits 1 before any request. Without `--yes` prints the thread, its current and new status. Refuses, before writing, a thread that is not in this PR's thread listing — Azure would apply the PATCH to the PR that owns it. The same status again is a no-op. After the write the thread is read back; a status Azure did not keep exits 1. Use it instead of `raw PATCH .../threads/{id}`, which has neither check. **Writes only with `--yes`.** |
 | `pr link <url\|id>` | `--wi <id>`, `--no-wi` | Prints the canonical reference line, with the **project resolved from the PR's own repository object** rather than assumed. Read-only. |
 | `pr timeline <url\|id>` | `--json` | created → published → every vote → completed, with day deltas. |
-| `pr timeline --repo <r>` | `--project` (**required**), `--status` (default `all`), `--top <n>` (50), `--json` | Review health across a repo. |
+| `pr timeline --repo <r>` | `--project` (**required** unless a default project is configured), `--status` (default `all`), `--top <n>` (50), `--json` | Review health across a repo. |
 
 #### `pr comment --batch <manifest.json>`
 
@@ -642,15 +653,15 @@ comment reading "Bob voted 10" is correctly ignored.
 | `wi set-field <url\|id> <fieldRef> ["<value>"]` | `--body-file`, `--from-markdown`, `--attach-images` (local `<img>` uploaded, linked and referenced by url; same-name identical file reused; refused without the flag), `--allow-empty`, `--allow-hidden`, `--verify`, `--against <file>`, `--force`, `--dry-run` | Inline scalar or file body. See §8.1–8.2 and §8.9 (the field must be shown on the item's form). `--allow-empty` is required to clear a field. **Writes.** |
 | `wi missing <url\|id>` | `--all`, `--type`, `--json` | Form layout joined to current values, so "which fields are unanswered?" is answerable at all. Reports `empty`, `placeholder` and `filled` separately — a lone `.`, `-` or `n/a` reads as filled everywhere else but says nothing. Defaults to custom long-form controls; `--all` covers every control on the form. |
 | `wi comments <url\|id>` | `--ids`, `--raw`, `--project` | Default view is rendered with `[1]`/`[2]` display indices. `--ids` lists the **real comment ids** needed to edit. `--raw` dumps the source HTML so an edit can be minimal. |
-| `wi comment <url\|id>` | `--body-file` (**required**), `--html` \| `--markdown`, `--attach-images`, `--field <ref>`, `--as-comment` (alias `--force`) | Body format: §7.1. See §7.3. `--attach-images`: each local picture (HTML `<img src>` or Markdown `![]()`) is attached to the item and the `src` points at it (same checks and same-bytes reuse as `wi set-field --attach-images`; a Markdown body is then sent as HTML; not with `--field`). Without it a Markdown local image (`![alt](./shot.png)`, relative to the body file) is inlined as base64 and an HTML one is refused, and a body over **65,536** characters of HTML is refused — Azure would silently drop the excess. If Azure answers an error **after** storing the comment, the error names the stored id and says not to retry. The project comes from the item's Area path unless `--project` is passed. **Writes, exit 2 on the gate.** |
-| `wi edit-comment <url\|id> <commentId>` | `--body-file` (**required**), `--html` \| `--markdown`, `--attach-images` | Get the id from `wi comments --ids`. Same body format (§7.1), escaped-tag read-back, image inlining, length cap, stored-anyway check and Area-path project as `wi comment`. **Writes, no dry-run.** |
+| `wi comment <url\|id>` | `--body-file` (**required**), `--html` \| `--markdown`, `--attach-images`, `--mention <list>`, `--field <ref>`, `--as-comment` (alias `--force`), `--project` | Body format: §7.1. See §7.3. `--mention creator,assignee,<email or name>` opens the body with real mention anchors (the ones that notify); each entry must resolve to exactly one active identity before anything is posted, and the comment is read back (a dropped anchor exits 1); refused with `--field`. `--attach-images`: each local picture (HTML `<img src>` or Markdown `![]()`) is attached to the item and the `src` points at it (same checks and same-bytes reuse as `wi set-field --attach-images`; a Markdown body is then sent as HTML; not with `--field`). Without it a Markdown local image (`![alt](./shot.png)`, relative to the body file) is inlined as base64 and an HTML one is refused, and a body over **65,536** characters of HTML is refused — Azure would silently drop the excess. If Azure answers an error **after** storing the comment, the error names the stored id and says not to retry. The project comes from the item's Area path unless `--project` is passed. **Writes, exit 2 on the gate.** |
+| `wi edit-comment <url\|id> <commentId>` | `--body-file` (**required**), `--html` \| `--markdown`, `--attach-images`, `--mention <list>`, `--project` | Get the id from `wi comments --ids`. Same body format (§7.1), escaped-tag read-back, image inlining, length cap, stored-anyway check, `--mention` and Area-path project as `wi comment` (an edit that adds a mention may not notify). **Writes, no dry-run.** |
 | `wi delete-comment <url\|id> <commentId>` | — | Azure soft-deletes it. Project from the Area path, as above. **Writes, no dry-run.** |
-| `wi set-state <url\|id> "<state>"` | `--field <Ref>=<value>` (repeatable), `--no-preflight`, `--dry-run`, `--type` | See §8.6. **Writes.** |
-| `wi set-estimate <url\|id> <hours>` | `--no-preflight`, `--dry-run` | Writes `OriginalEstimate` **and** `RemainingWork` (the latter left out when the type has none; a type without `OriginalEstimate` is refused, §8.10). **Never touches `CompletedWork`**, despite the name. This is the *opening* move. `--dry-run` previews (honoured since 2026-10-30; before that it was accepted and ignored, and the estimate was written). **Writes.** |
+| `wi set-state <url\|id> "<state>"` | `--field <Ref>=<value>` (repeatable), `--no-preflight`, `--dry-run`, `--type`, `--force` | See §8.6. Each `--field` value goes through the render guard (`--force` overrides). **Writes.** |
+| `wi set-estimate <url\|id> <hours>` | `--no-preflight`, `--dry-run` | Writes `OriginalEstimate` **and** `RemainingWork` (the latter left out when the type has none; a type without `OriginalEstimate` is refused, §8.10). **Never touches `CompletedWork`**, despite the name. This is the *opening* move. `--dry-run` previews and writes nothing. **Writes.** |
 | `wi complete <url\|id> --hours <n>` | `--state "<state>"`, `--assignee <email>`, `--no-preflight`, `--dry-run` | The closing move: `CompletedWork = n`, `RemainingWork = 0`. A board that gates `Done` on `CompletedWork` rejects the transition until this runs. **The state changes only with `--state`**; without it the hours are recorded and the task stays where it was (stderr says so). The hours guard of §8.10 runs with or without `--state`: a type without `CompletedWork` is refused naming the child-Task route, a type without `RemainingWork` gets `CompletedWork` only, and the PATCH is validated first (nothing written on a rejection). With `--state`, the hours, `--assignee` and the state go in **one** PATCH, validated like `set-state` (a rejection about an empty Assigned To names `--assignee`). Pass `--hours 0` when the task closed without delivery — the record should not claim work that did not happen. **Writes.** |
 | `wi create --project <p> --type "<type>" --title "<t>"` | `--body-file` (+ `--from-markdown`), `--desc`, `--body-field <Ref>`, `--field <Ref>=<value>` (repeatable), `--area`, `--iteration`, `--assignee <email>`, `--activity <name>`, `--parent <id>`, `--allow-same-level`, `--team <t>`, `--org`, `--no-validate`, `--no-preflight`, `--force`, `--yes` | Creates a work item of **any** type (Product Backlog Item, Bug, Feature, …); the body goes to `System.Description`, or to `--body-field`. `--field` sets any other field (cut at the first `=`; a field with its own flag is refused). Prints the resolved plan — every field of the patch — and exits unless `--yes`. Before the preview, §8.8 runs: render and personal-data checks, picklist check, and Azure's rules with `validateOnly`; a required field missing exits **1** naming each field, its accepted values and the `--field` that adds it (same output when the create itself returns `TF401320`). `--parent` links it as a child, after the hierarchy guard of §8.7 (preview included). **Writes only with `--yes`.** |
-| `wi create-task <parent-url\|id> "<title>"` | `--estimate <h>`, `--desc`, `--assignee <email>`, `--activity <name>`, `--field <Ref>=<value>` (repeatable), `--allow-same-level`, `--team <t>` | Creates a `Task` as a child; a parent on the Task level (another Task type) is refused by the hierarchy guard. **Inherits the parent's Area Path, Iteration Path and Assignee** unless overridden. `--activity` defaults to `Development` because some processes make Activity required, and a Task created without it fails with `TF401320`. **Previews unless `--yes`** (since 2026-10-27; it used to write with no dry-run). |
-| `wi create-tasks <parent-url|id> --plan <file.json>` | `--assignee <email>`, `--activity <name>`, `--field <Ref>=<value>` (repeatable; every Task), `--yes` | Every Task of a plan file under one parent, in order. Plan = list of `{ title|titulo, hours|horas, desc, activity, assignee }`, or an object keyed by parent id (one file for a whole Feature). The whole plan is validated before the first create; stops at the first failure and lists what was already created. **Previews unless `--yes`.** |
+| `wi create-task <parent-url\|id> "<title>"` | `--estimate <h>`, `--desc`, `--assignee <email>`, `--activity <name>`, `--field <Ref>=<value>` (repeatable), `--allow-same-level`, `--team <t>`, `--yes` | Creates a `Task` as a child, in the **parent's project** (also for a bare id; `create-tasks` too); a parent on the Task level (another Task type) is refused by the hierarchy guard. **Inherits the parent's Area Path, Iteration Path and Assignee** unless overridden. `--activity` defaults to `Development` because some processes make Activity required, and a Task created without it fails with `TF401320`. **Previews unless `--yes`.** |
+| `wi create-tasks <parent-url\|id> --plan <file.json>` | `--assignee <email>`, `--activity <name>`, `--field <Ref>=<value>` (repeatable; every Task), `--yes` | Every Task of a plan file under one parent, in order. Plan = list of `{ title\|titulo, hours\|horas, desc, activity, assignee }`, or an object keyed by parent id (one file for a whole Feature). The whole plan is validated before the first create; stops at the first failure and lists what was already created. **Previews unless `--yes`.** |
 | `wi add-link <wi-url\|id> <target-url\|id>` | `--type related\|parent\|child\|predecessor\|successor\|duplicate\|duplicate-of`, `--comment "<t>"`, `--allow-same-level`, `--team <t>`, `--yes` | Adds a work item → work item link (default `related`). An identical link is reported and left alone; a second parent is refused; `parent`/`child` runs the hierarchy guard. **Previews unless `--yes`.** |
 | `wi relink <wi-url\|id> <target-url\|id> --to <type>` | `--type <current>`, `--comment "<t>"`, `--allow-same-level`, `--team <t>`, `--yes` | Turns **one** existing link to the target into another type (e.g. `parent` → `related`) in one PATCH: `test /rev` + `remove` + `add`, so an item edited since it was read changes nothing. `--type` picks the current link when there are several to that target (otherwise refused, listing them). Already of the new type: a no-op. A second parent and a same-level hierarchy are refused. **Previews unless `--yes`.** |
 | `wi unlink <wi-url\|id> <target-url\|id>` | `--type <current>`, `--yes` | Removes **one** link to the target, same pinned PATCH and `--type` rule as `relink`. Only work item links: PR, commit, attachment and hyperlink relations are never touched. **Previews unless `--yes`.** |
@@ -696,7 +707,7 @@ pr set-desc <pr> --body-file d.md --attach-images --dry-run        # shows the f
 `![alt](<local path>)` in the body (relative to the body file; spaces, `<…>`, `%20` and a
 title are understood; urls and code blocks are left alone), checks **every** file before
 the first upload, uploads each distinct file once and posts the body with the urls.
-**Without the flag a body with a local image is refused**: before, it was posted with a
+**Without the flag a body with a local image is refused**: posted as is, it would carry a
 link Azure cannot follow, silently. `pr create` and `pr comment --batch` refuse local
 images (the PR must exist; a batch is all-or-nothing). If the post fails after the
 uploads, the images stay on the PR and the same command can be re-run.
@@ -731,7 +742,7 @@ attachments per item**. Do not read the 130 MB in the REST reference as the cap 
 the *chunked-upload threshold*, reachable only on an on-prem Server whose limit was
 raised (its default is 4 MB).
 
-One knock-on: `name` is a global flag now, so the strict-flag check no longer rejects
+One knock-on: `name` is a global flag, so the strict-flag check accepts
 `wi download <id> --name "x.pdf"`. `cmdWiDownload` refuses it explicitly — left
 accepted-and-ignored, the selector would be `undefined` and a single-attachment item
 would quietly download the wrong file and exit 0.
@@ -828,10 +839,10 @@ silently dropped.
 |---|---|---|
 | `build list` | `--project` (**required**), `--branch`, `--definition <id\|name>`, `--repo`, `--top <n>` (10), `--json` | Newest first. The Build API has no repo filter, so `--repo` narrows client-side by repository name. |
 | `build last` | same | The most recent match, in full, including its variables. |
-| `build rerun [<buildId>]` | `--project` (**required**), `--branch`, `--definition`, `--repo`, `--yes` | Re-queues with the **same config**: replays the source build's `parameters` and `templateParameters` verbatim. A pipeline without variables simply re-queues with none. Without a `<buildId>` it resolves the latest build matching the filters, so the new run picks up the branch's current HEAD. `--branch` re-runs the same config on another ref. `--wait` follows the new build like `build wait`. **Previews unless `--yes`.** |
+| `build rerun [<buildId>]` | `--project` (**required**), `--branch`, `--definition`, `--repo`, `--yes`, `--wait`, `--timeout <min>` | Re-queues with the **same config**: replays the source build's `parameters` and `templateParameters` verbatim, except a template parameter left blank (`''`), which Azure refuses on a queue and is left out so the pipeline default applies. A pipeline without variables simply re-queues with none. Without a `<buildId>` it resolves the latest build matching the filters, so the new run picks up the branch's current HEAD. `--branch` re-runs the same config on another ref. `--wait` follows the new build like `build wait`. **Previews unless `--yes`.** |
 | `build queue` | `--project` (**required**), `--definition <id\|name>` (**required**), `--branch` (**required**), `--yes`, `--wait`, `--timeout <min>` | Queues a **fresh** run of the pipeline on the branch with the pipeline's own defaults (the "Run pipeline" button). Needs no earlier build on that branch, which `build rerun` does. `--wait` follows it like `build wait`. **Previews unless `--yes`.** |
 | `build wait <buildId>` | `--project` (**required**), `--timeout <min>` (60) | Polls every 20 s until the build is `completed`; state changes go to stderr, the final summary to stdout. **Exit 0 only when the result is `succeeded`**; failed, partiallySucceeded, canceled or the timeout exit 1. |
-| `build cancel <buildId>[,<buildId>...]` | `--project` (**required**), `--stages`, `--yes` | Asks Azure to cancel each build (`status: cancelling`); a build already `completed` is left alone. `--stages` also cancels every stage of the timeline that is not `completed`, through the stages API, **even on a completed build**: a stage or job with a custom `condition:` that has no status function (`succeeded()`, `not(canceled())`, `always()`…) is not cancelled with its build, and the jobs it already put in the pool queue keep being handed to agents. A non-numeric id is refused before any request. Any failed request = exit 1. **Previews unless `--yes`.** |
+| `build cancel <buildId>[,<buildId>...]` | `--project` (**required**), `--stages`, `--yes` | Ids separated by commas or spaces, duplicates dropped. Asks Azure to cancel each build (`status: cancelling`); a build already `completed` is left alone. `--stages` also cancels every stage of the timeline that is not `completed`, through the stages API, **even on a completed build**: a stage or job with a custom `condition:` that has no status function (`succeeded()`, `not(canceled())`, `always()`…) is not cancelled with its build, and the jobs it already put in the pool queue keep being handed to agents. A non-numeric id is refused before any request. Any failed request = exit 1. **Previews unless `--yes`.** |
 | `pool queue` | `--pool <id\|name>` (`Azure Pipelines`), `--builds <id,id>`, `--json` | Read-only. Jobs running (agent, since when) and the queue in the order the pool hands jobs out (queue time, compared as instants), with position, pipeline and owning build. The owning build is read through the job's project id (`scopeId`), so no `--project` is needed. A job whose build is already `completed` or `cancelling` is flagged **ghost**: stop it with `build cancel <ids> --stages --yes`. `--builds` marks where your builds sit. |
 
 `--branch` accepts a short name (`features/x`) or a full ref (`refs/heads/features/x`).
@@ -874,9 +885,14 @@ await wi.setField({ config, org: config.org, project: 'Platform', id: 1234,
 | `lib/workitem.js` | Work item operations, the Markdown converter, the render guard, revision-history and relation helpers. |
 | `lib/iteration.js` | Iteration tree/team iterations and their date windows. |
 | `lib/repo.js` | Repository metadata and refs. |
-| `lib/build.js` | Pipeline list/get/queue and the generic variable replay. |
+| `lib/build.js` | Pipeline list/get/queue/wait/cancel (stages included) and the generic variable replay. |
+| `lib/pool.js` | Agent pool lookup, job requests and the queue summary behind `pool queue`. |
+| `lib/relations.js` | Work item → work item links (`add-link`, `relink`, `unlink`). |
+| `lib/hierarchy.js` | The same-level hierarchy guard (§8.7). |
+| `lib/tasks.js` | Task fields, plan parsing and the `wi complete` PATCH. Pure. |
+| `lib/mentions.js` | `--mention` parsing, the mention anchor and its read-back. |
 | `lib/links.js` | Canonical URLs and reference lines. Pure. |
-| `lib/verify.js` | Fact-loss and forbidden-markup checks. Pure. |
+| `lib/verify.js` | Fact-loss, forbidden-markup, generated-block and personal-data checks. Pure. |
 | `lib/format.js` | Terminal rendering, `stripHtml`, unified-diff computation. |
 
 **The guards are in the library, not the CLI.** `setField()` runs the render guard, and
@@ -896,8 +912,9 @@ same numbers.
 ## 11. Operating rules for an autonomous caller
 
 1. **Check §6 before every call.** Most writes are not gated behind `--yes`, and most have
-   no `--dry-run`. Only `build rerun`, `build queue`, `build cancel`, `wi create`, `wi create-task`, `wi create-tasks`, `wi attach`, `wi detach`,
-   `pr attach`, `pr complete`, `pr vote`, `pr thread-status` and `pr reply --batch` refuse to act without confirmation.
+   no `--dry-run`. Only `build rerun`, `build queue`, `build cancel`, `wi create`, `wi create-task`, `wi create-tasks`, `wi add-link`,
+   `wi relink`, `wi unlink`, `wi attach`, `wi detach`, `pr attach`, `pr complete`, `pr vote`, `pr thread-status` and
+   `pr reply --batch` refuse to act without confirmation.
 2. **Read the exit code, not the presence of stderr output.** Warnings, retries and notes
    all go to stderr on success.
 3. **Treat exit 2 as a question, not a failure.** Re-issue with `--field <ref>` or
@@ -933,8 +950,9 @@ same numbers.
 npm test      # or: node --test
 ```
 
-425 tests, Node's built-in `node:test`. **No Azure, no PAT.** Every test is pure except
-two kinds. The transport, comment, `wi detach`, `pr attach`, `pr vote`, PR thread, hierarchy/relink and hours-guard tests drive the lib or the CLI
+490 tests, Node's built-in `node:test`. **No Azure, no PAT.** Every test is pure except
+two kinds. The transport, comment (body format, HTML, images), `wi detach`, `pr attach`, `pr vote`, `pr set-desc`, PR thread,
+hierarchy/relink, form-placement, `raw` binary, `wi create --field` and hours-guard tests drive the lib or the CLI
 against a throwaway `127.0.0.1` server on an ephemeral port — the only way to assert that a
 binary body leaves as bytes, that an error Azure returns *after* storing a comment is reported
 as stored, and that a vote is read back after the write. The `wi create` tests spawn the CLI in
@@ -945,13 +963,29 @@ config or reach a real org.
 |---|---|
 | `test/connector.test.js` | `parseArgs`, `normalizeAzureRepoPath` and `demangleMsysArg` (MSYS de-mangling of `--file`, `raw` paths and `--page`), `parseUrl`, `buildThreadBody` anchors, both Markdown profiles (including nested lists), the render guard, comment image inlining and the 65,536-character cap, the stored-anyway check on `addComment`/`editComment`, `wi create` dry-run, `loadConfig` profile resolution, the `build` helpers, the `wi attach` guards (`attachmentUploadUrl`, `attachmentRelation`, `checkAttachment`), the `wi detach` selection and patch (`findAttachmentRelation`, `fieldsReferencingAttachment`, `detachOps`, and `detachAttachment` against a loopback server), and the binary/JSON body split in `request()`. |
 | `test/wi-create-field.test.js` | `wi create --field / --body-field` and `create-task --field`: the parser (repetition, `=` in the value, bad refs, duplicates), the picklist match, the structured `TF401320` parse from a fixture shaped like Azure's `RuleValidationException` (`test/fixtures/tf401320-create.json`, generic field names) and its scrape fallback, and the CLI end to end against a fake Azure: full preview with nothing written, a missing required field named in the preview, a value outside the picklist refused before the rules run, a field the type lacks, `--yes` writing one POST with the list spelling, the same explanation on a refused create, the personal-data check, and the single-`--field` commands refusing a list. |
-| `test/wi-hours-preflight.test.js` | The hours guard of `wi complete` and `wi set-estimate` (§8.10): `checkHoursFields`, and the CLI against a fake Azure — a type without `CompletedWork`/`OriginalEstimate` refused with the child-Task route and no PATCH (dry run included), a type without `RemainingWork` getting the other field only, a normal type preflighted without `--state` and sending the same PATCH as before, a rule rejection without `--state`, an unreadable field listing, and `--no-preflight` reading nothing. |
+| `test/wi-hours-preflight.test.js` | The hours guard of `wi complete` and `wi set-estimate` (§8.10): `checkHoursFields`, and the CLI against a fake Azure — a type without `CompletedWork`/`OriginalEstimate` refused with the child-Task route and no PATCH (dry run included), a type without `RemainingWork` getting the other field only, a normal type preflighted without `--state` and sending the hours PATCH, a rule rejection without `--state`, an unreadable field listing, and `--no-preflight` reading nothing. |
 | `test/analytics.test.js` | The measurement helpers behind `wi updates`, `wi relations`, `sprints`, `pr timeline` and `repo`. |
 | `test/pr-attach.test.js` | `pr attach` and `--attach-images`: name cleaning, the reuse/refuse rule by SHA-1, url forms, error explanations, local-image detection (spaces, `<…>`, `%20`, titles, code left alone), `noRetryStatus` in `request()`, the recovered-after-error upload, and the CLI end to end against a fake Azure on an ephemeral port (preview, upload, re-run, clash, refused names, wrong project, no author e-mail, the 4000-char cap counted with urls). |
-| `test/guardrails.test.js` | Duplicate detection, head-movement detection, project-from-Area-path, the canonical link lines, and the field-write verifier including the 8192-byte truncation signature. |
+| `test/guardrails.test.js` | Duplicate detection, head-movement detection, project-from-Area-path, the canonical link lines, and the field-write verifier: the 8192-character history-cut signature, the configured generated-block markers and where they are loaded from, and personal-data-shaped text reported by kind and count. |
 | `test/hierarchy.test.js` | The same-level hierarchy guard (levels from the backlog configuration, `bugsBehavior` on/off, `--team`, `--allow-same-level` without reads), `wi relink`/`wi unlink` (link picking, the pinned PATCH, a stale revision writing nothing) and the `raw` Content-Type, pure and through the CLI against a fake Azure: `wi create --parent`, `create-task`, `add-link`, `relink`, `unlink`, `raw PATCH`. |
 | `test/pr-vote.test.js` | `pr vote` (vote parsing, blockers for a closed PR and a moved head, preview writes nothing, `--yes` writes once and reads back, a vote Azure did not keep fails), `pr comments --json` (no author e-mail), and the `--json` guard on text-only commands. |
 | `test/pr-threads.test.js` | `pr thread-status` (status parsing, an invalid status makes no request, preview writes nothing, `--yes` writes once and reads back, a thread of another PR is refused, a status Azure did not keep fails), `pr reply --batch` (one invalid item posts nothing and every problem is listed, a moved head posts nothing, a failure mid-batch lists what landed, nothing is written without `--yes`), `pr edit-comment --append` (original text kept, `--comment`, missing comment and foreign thread refused), and the foreign-thread refusal of `pr reply`, `pr edit-comment` and `pr close-thread`, against a fake Azure that, like the real one, does not check thread ownership. |
+| `test/pr-complete.test.js` | `pr complete` helpers: pending policies, the blockers (conflicts, draft, closed, moved head, bypass over a negative vote), the completion body pinned to the previewed head, auto-complete, and fitting the merge message under the 4000-character cap. |
+| `test/pr-set-desc-base.test.js` | `pr set-desc --base-file`: written when the live description matches, refused naming the first different line when it moved. |
+| `test/pr-set-desc-target.test.js` | `pr set-desc --target`: branch name parsing, retargeting, a missing branch refused before any write, `--dry-run`. |
+| `test/wi-comment-html.test.js` | The `wi comment` / `wi edit-comment` body classifier, `--html` / `--markdown`, and the escaped-tag read-back, against a fake Azure. |
+| `test/wi-body-format.test.js` | `--from-markdown` refusing an ambiguous body, the whole-page refusal, and related body-format cases. |
+| `test/wi-comment-attach-images.test.js` | `wi comment` / `wi edit-comment --attach-images`: pictures attached to the item and referenced by url. |
+| `test/wi-field-images.test.js` | `wi set-field --attach-images` helpers. |
+| `test/wi-form-placement.test.js` | The form-placement guard of `wi set-field` (§8.9): the item's own project and form, hidden controls, long text without a control, `--allow-hidden`. |
+| `test/mentions.test.js` | `--mention`: spec parsing, the anchor markup, identity resolution (no match, several, inactive, unassigned) and the read-back. |
+| `test/relations.test.js` | Link type names, finding an existing link, the add-link patch, the self-link refusal. |
+| `test/tasks.test.js` | Task fields inherited from the parent, plan parsing (English or Portuguese keys), totals, the parent's project. |
+| `test/wi-complete.test.js` | The `wi complete` PATCH and the rejections it explains (empty Remaining Work, missing assignee). |
+| `test/raw-binary.test.js` | `raw GET` of a binary response: refused without `--out`, written byte for byte with it. |
+| `test/build-queue.test.js` | `build queue` payload and `build wait` polling, deadline and success rule. |
+| `test/build-rerun-empty.test.js` | `build rerun` leaving out blank template parameters. |
+| `test/build-cancel-pool.test.js` | `build cancel` id parsing and open stages, and the `pool queue` summary: ordering by instant, running vs queued, ghost and own-build flags. |
 
 The cases worth knowing are the ones asserting what must **not** count: a same-value
 rewrite is not a state transition, a year-9999 date is no date, a human comment reading

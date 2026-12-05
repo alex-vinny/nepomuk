@@ -5,7 +5,7 @@
 ## Requirements
 
 - Node.js 18+
-- No `npm install` needed — uses only Node built-ins (`https`, `fs`, `path`, `url`)
+- No `npm install` needed — uses only Node built-ins (`https`, `http`, `fs`, `path`, `os`, `crypto`)
 
 ---
 
@@ -82,7 +82,7 @@ capped at 8s, plus jitter), so a burst of writes survives a single hiccup:
 
 - **Retried:** `429` (Azure throttling — the usual cause of "had to try several times"), `500/502/503/504`
   (transient server errors, common on preview endpoints like the WI-comments API `7.1-preview.3`),
-  `409` (optimistic-concurrency contention on rapid work-item PATCHes), and transient network errors
+  `409` (optimistic-concurrency contention on rapid work-item PATCHes), `408` (request timeout), and transient network errors
   (`ECONNRESET`, `ETIMEDOUT`, …). A `Retry-After` header is honoured when present.
 - **Never retried:** auth failures (`401/203`) and other `4xx` — those won't fix themselves.
 - Each retry prints a one-line note to **stderr**; the final failure surfaces the real error.
@@ -148,6 +148,7 @@ node index.js config                              # show current config (PAT mas
 node index.js config --pat <token>                # set PAT
 node index.js config --org <org>                  # set organization
 node index.js config --project "<project>"        # set default project for bare work item ids
+node index.js config --repo "<repo>"              # set default repo for bare PR ids
 node index.js config --base-url <url>             # set base URL
 node index.js config --pat-valid-to <YYYY-MM-DD>  # record PAT expiry (drives the warning)
 node index.js config --pat-name "<name>"          # label the PAT (shown in warnings / pat check)

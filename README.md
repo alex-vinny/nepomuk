@@ -29,8 +29,8 @@ call, with the checks built in rather than left to the caller.
 ## What makes it different
 
 - **Risky writes preview first.** Merges, votes, CI re-runs and cancels, attachments, links and
-  new items show what they would do and stop until you add `--yes`. Comments, field edits and
-  state changes take `--dry-run`. [AGENTS.md §6](AGENTS.md#6-which-commands-write) lists every
+  new items show what they would do and stop until you add `--yes`. PR comments, field edits,
+  hours and state changes take `--dry-run`. [AGENTS.md §6](AGENTS.md#6-which-commands-write) lists every
   command that writes and how it is gated.
 - **A typo never turns into a different command.** An unknown flag aborts the run with exit 1, so
   a misspelled `--yes` can't quietly become a dry run, and a misspelled guard flag can't be skipped.

@@ -59,7 +59,7 @@ accepted-and-ignored it would silently fetch a different file.
 | `--name <n>` | Name on the work item (default: the file's basename). |
 | `--comment "<text>"` | Attachment comment, shown next to the name in `wi attachments`. |
 | `--allow-duplicate` | Permit a name that is already attached. |
-| `--json` | Print `{ id, url, name, relations }` instead of the human line. |
+| `--json` | Print the upload result (`id`, `url`, `name`, `relations`) plus `embedUrl`, the url to use inside a comment or field, instead of the human line. |
 
 ---
 

@@ -18,7 +18,7 @@ you defined the alias from [Getting started](getting-started.md#setup).
 ## Commands
 
 - [Pull requests](pull-requests.md): get, list, create, diff, comment (inline, batch), reply,
-  edit, thread status, attach, describe, abandon, complete, vote, link, timeline
+  edit, thread status, close/delete thread, attach, describe, abandon, complete, vote, link, timeline
 - [Work items](work-items.md): get, search, comments, mentions, images, state, links, create,
   tasks, estimates, `complete`, `missing`
 - [Work item fields](work-item-fields.md): discover custom fields, read and write any field,

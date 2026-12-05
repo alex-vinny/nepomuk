@@ -45,9 +45,10 @@ An undated node is normal, not an error: folders exist purely to group sprints a
 
 List, inspect, **re-run** and **cancel** pipeline builds, and see an agent pool's queue. Generic across every project pipeline: a
 re-run replays the source build's runtime variables (`parameters`) and `templateParameters`
-verbatim — a pipeline **with** variables (e.g. `ui-customer`: `clientName`, `platformName`,
-`deployMode`…) is replayed with those exact values; a pipeline **without** variables just
-re-queues with none. Requires `--project` (or a configured default / `AZURE_PROJECT`).
+verbatim — a pipeline **with** variables (e.g. a deploy pipeline: `environment`, `region`,
+`deployMode`…) is replayed with those exact values, except a template parameter left blank,
+which Azure refuses on a queue and is left out so the pipeline default applies; a pipeline
+**without** variables just re-queues with none. Requires `--project` (or a configured default / `AZURE_PROJECT`).
 
 ```bash
 # Recent builds on a branch (newest first)
@@ -97,6 +98,9 @@ Notes:
   `--yes`.
 - Without a `<buildId>`, `rerun` resolves the latest build matching `--branch`/`--definition`/`--repo`,
   fetches its full config, and re-queues it — so the new run picks up the branch's current HEAD.
+- `rerun --yes --wait [--timeout <min>]` follows the new build like `build wait` (exit 1 unless it succeeds).
+- `build list` shows 10 builds unless `--top <n>` says otherwise. `build wait` polls every 20 s.
+- `build cancel` takes ids separated by commas or spaces; any failed request exits 1.
 - `--branch` accepts a short name (`features/x`) or a full ref (`refs/heads/features/x`).
 - The Build REST API has no repo filter, so `--repo` narrows results client-side by repository name.
 

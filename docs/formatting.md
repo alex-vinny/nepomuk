@@ -23,7 +23,7 @@ and do not let an edit on one side propagate to the other unless explicitly inte
     `--html`, or let the classifier recognise it (it starts and ends with a tag — `<img>` and
     `<br>` at the end count — and has no Markdown outside `<pre>`/`<code>`/`<style>`/`<script>`). A body that starts
     with a tag but is not clean HTML is refused until you pick `--html` or `--markdown`.
-    Supported constructs: `##`/`###`/`####` headings, `**bold**`, `` `inline code` ``, `-` lists (nested by indentation — two spaces under `-`, three under `1.`),
+    Supported constructs: `##`/`###`/`####` headings, `**bold**`, `` `inline code` ``, `[text](url)` links, `-` lists (nested by indentation — two spaces under `-`, three under `1.`),
     `1.` numbered lists, `>` block quotes, `---` rules, GFM pipe tables, and fenced code blocks
     (```` ``` ````) — the converter emits a proper `<pre><code>` block and drops the opening-fence
     info string (e.g. ```` ```ts ````).

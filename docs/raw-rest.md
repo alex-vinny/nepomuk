@@ -5,7 +5,7 @@
 ## `raw` — Raw REST passthrough
 
 ```bash
-node index.js raw <METHOD> <path|url> [<json>|@<file>] [--out <file>]
+node index.js raw <METHOD> <path|url> [<json>|@<file>] [--content-type <t>] [--out <file>]
 node index.js raw GET "/Platform/_apis/git/repositories"
 node index.js raw PATCH "/Platform/_apis/git/repositories/<repo>" '{"defaultBranch":"refs/heads/main"}'
 node index.js raw GET "_apis/wit/attachments/<guid>?fileName=shot.png" --out ./shot.png   # binary: bytes to a file
@@ -13,8 +13,8 @@ node index.js raw GET "_apis/wit/attachments/<guid>?fileName=shot.png" --out ./s
 
 For any endpoint not yet wrapped. A `path` is appended to the org base (`https://dev.azure.com/<org>`); a full `https://` URL is used as-is. `api-version=7.1` is added unless the URL already has one. The body is inline JSON or `@file`. Auth, retry/backoff, and profile selection are shared with every other command.
 
-> **Binary responses.** JSON and text (`application/json`, `*+json`, `text/*`, XML) are printed as
-> before. Anything else — `image/*`, `application/octet-stream`, `application/zip`,
+> **Binary responses.** JSON and text (`application/json`, `*+json`, `text/*`, XML) are printed.
+> Anything else — `image/*`, `application/octet-stream`, `application/zip`,
 > `application/pdf`, or no content-type with bytes that are not valid UTF-8 — would be corrupted by
 > printing it as text (every invalid byte becomes U+FFFD: a PNG starts `ef bf bd 50 4e 47` instead
 > of `89 50 4e 47`), so `raw` exits **1**, prints nothing on stdout and suggests `--out`.
@@ -49,7 +49,8 @@ URL-encoded project/repo names are handled automatically (e.g. `Contoso%20Labs`)
 
 ## Azure DevOps API reference
 
-All calls use API version `7.1`. Key endpoints used:
+All calls use API version `7.1`, or its preview where Azure has no released version (work item
+comments `7.1-preview.3`, policy evaluations and build stages `7.1-preview.1`). Key endpoints used:
 
 | Operation | Method | Endpoint |
 |---|---|---|
@@ -79,3 +80,11 @@ All calls use API version `7.1`. Key endpoints used:
 | List repos | GET | `/_apis/git/repositories` (project optional — omit for the whole org) |
 | Repo metadata | GET | `/_apis/git/repositories/{repo}` |
 | List refs | GET | `/_apis/git/repositories/{repo}/refs?filter=heads/{branch}` |
+| Set your PR vote | PUT | `/_apis/git/repositories/{repo}/pullRequests/{prId}/reviewers/{reviewerId}` |
+| Policy evaluations (`pr complete`) | GET | `/_apis/policy/evaluations?artifactId=...` |
+| Backlog levels (hierarchy guard) | GET | `/{team}/_apis/work/backlogconfiguration` |
+| List / get / queue builds | GET / POST | `/_apis/build/builds` |
+| Build timeline | GET | `/_apis/build/builds/{id}/timeline` |
+| Cancel a build | PATCH | `/_apis/build/builds/{id}` (`status: cancelling`) |
+| Cancel a stage | PATCH | `/_apis/build/builds/{id}/stages/{stage}` |
+| Agent pool queue | GET | `/_apis/distributedtask/pools/{poolId}/jobrequests` (org level) |

@@ -9,24 +9,28 @@ azure-connector/
 ├── index.js          # CLI entry point and command router
 ├── package.json
 ├── README.md         # overview
+├── LICENSE
+├── azure-connector.example.json  # sample config with profiles
 ├── docs/             # the guide, one page per area
 ├── AGENTS.md         # operating contract for agents/scripts: flags, exit codes, guards
-├── test/
-│   ├── connector.test.js   # unit tests (node:test)
-│   ├── analytics.test.js   # unit tests for the measurement helpers
-│   ├── guardrails.test.js  # unit tests for the pre-write guards
-│   ├── pr-vote.test.js     # pr vote, pr comments --json, the --json guard
-│   └── pr-threads.test.js  # pr thread-status, pr reply --batch, pr edit-comment --append
+├── scripts/          # standalone helpers that reuse lib/ (see scripts/README.md)
+├── test/             # node:test suites, one file per area (list in AGENTS.md §12)
+│   └── fixtures/     # payloads shaped like Azure's, with generic names
 └── lib/
-    ├── config.js     # PAT/org config, URL parser
+    ├── config.js     # PAT/org config, profiles, generated-block markers, URL parser
     ├── api.js        # HTTP transport (no external deps)
     ├── pr.js         # Pull request operations + review timeline / vote events
     ├── workitem.js   # Work item operations, attachment upload/download, change history
+    ├── relations.js  # Work item → work item links
+    ├── hierarchy.js  # Same-level parent/child guard
+    ├── tasks.js      # Task fields, task plans, the wi complete PATCH
+    ├── mentions.js   # @mentions in work item comments
     ├── iteration.js  # Iterations (sprints) and their date windows
     ├── repo.js       # Repository metadata and refs
-    ├── build.js      # Pipeline build list/last/rerun (generic variable replay), queue and wait
+    ├── build.js      # Pipeline build list/last/rerun (generic variable replay), queue, wait and cancel
+    ├── pool.js       # Agent pool queue
     ├── links.js      # Canonical Azure DevOps URLs and reference lines
-    ├── verify.js     # Fact-loss and unrenderable-markup checks
+    ├── verify.js     # Fact-loss, unrenderable-markup, generated-block and personal-data checks
     └── format.js     # Pretty-print helpers
 ```
 
@@ -36,7 +40,11 @@ azure-connector/
 npm test   # or: node --test
 ```
 
-Unit tests (Node built-in `node:test`, no network, no PAT). `connector.test.js` covers `parseArgs`,
+Node built-in `node:test`, no real Azure, no PAT. Most suites are pure; the ones that drive the
+CLI run it against a fake Azure on a `127.0.0.1` ephemeral port. Every file and what it covers:
+[AGENTS.md §12](../AGENTS.md#12-tests). The main ones:
+
+`connector.test.js` covers `parseArgs`,
 `normalizeAzureRepoPath` and `demangleMsysArg` (MSYS path de-mangling, `raw` refusal), `parseUrl`, `buildThreadBody` (inline-anchor
 threadContext, right/left side), `markdownToHtml` / `stripHtml`, `loadConfig` profile resolution,
 and the `build` helpers `normalizeBranchRef` / `buildRerunPayload` (generic variable replay, incl.

@@ -30,13 +30,14 @@ override flags are in [AGENTS.md §8](../AGENTS.md#8-guards-that-can-refuse-a-wr
 | Guard | What it stops |
 |---|---|
 | **Render guard** (always on) | Multi-line field values with markup the form drops: `style=`, `<table>`, raw Markdown, code fences, emoji. It runs inside the library, so scripts that call it directly are covered too. |
-| **`--verify`** | A field rewrite that loses a fact (numbers, `#123`/`!123` references, links, quoted text) compared with the live value or a baseline file. It also warns when Azure has truncated the baseline at 8192 bytes. |
+| **`--verify`** | A field rewrite that loses a fact (numbers, `#123`/`!123` references, links, quoted text) compared with the live value or a baseline file. A baseline file of exactly 8192 characters (the length Azure's revision history cuts long text to) fails the check instead of inventing losses. |
 | **Form placement** (on by default) | Writing to a field the item's form hides, or long text to a field with no control on the form. |
+| **Generated blocks** (when configured) | A field rewrite that drops, duplicates, reverses or breaks a block another tool writes between marker lines (`generatedBlocks` in the config). |
 | **Personal-data check** | Text shaped like personal data (national id numbers, phone numbers, e-mails) in fields and new items. Only the kind and count are printed, never the text. |
 | **Field routing** (`wi comment`, exit 2) | Analysis posted as a loose comment when the item's type has dedicated long-form fields (root cause, solution): it lists those fields, with whether each is empty, and posts nothing. |
 | **State rule preflight** (on by default) | The transition is checked with `validateOnly=true` first. On rejection it names the blocking field and its allowed values instead of a bare `TF401320`. |
 | **Same-level hierarchy** (on by default) | A parent and child on the same backlog level, e.g. a Bug as child of a PBI while bugs are managed as requirements, which hides both items from the backlog. |
-| **Create preflight** | `wi create` and `create-task(s)` check field syntax, content, picklist values and the board's rules before the preview, so a dry run never promises a create that Azure would refuse. |
+| **Create preflight** | `wi create` and `create-task(s)` check field syntax, content and picklist values before the preview, and `wi create` also runs the board's rules, so its dry run never promises a create that Azure would refuse. |
 | **Hours guard** (on by default) | `wi complete` and `wi set-estimate` refuse a type without the hours field and check the board's rules first. |
 
 Every guard can be overridden with an explicit flag (`--force`, `--no-validate`,

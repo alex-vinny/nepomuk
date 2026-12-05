@@ -36,6 +36,8 @@ node index.js wi updates --ids @sprint-ids.txt --project <p> > transitions.tsv
 | `--ids <a,b,c\|@file>` | Bulk mode. `@file` accepts ids separated by newlines, spaces or commas. Needs `--project`. |
 | `--json` | Machine output for every mode above. |
 
+Alias: `wi history`.
+
 **Why this exists.** A work item carries only its *current* state. Every question about the path it
 took — cycle time, how often it bounced back, when it reached QA, whether it arrived before the
 sprint ended — has to come from the revision feed, and there is no other way to get it.
@@ -80,16 +82,17 @@ node index.js wi relations --ids @ids.txt --project Platform --type pr > links.t
 Kinds: `pr`, `commit`, `branch`, `build`, `parent`, `child`, `related`, `duplicate`,
 `duplicate-of`, `successor`, `predecessor`, `attachment`, `hyperlink`; an unknown `rel`
 passes through verbatim rather than being dropped. `--type` takes a comma list of kinds.
+A linked PR or commit carries the repository GUID; it is resolved to `project/repo` with one
+lookup per distinct GUID, cached in `~/.azure-connector-repos.json` (safe to delete), and
+`--no-resolve` skips that and prints the raw GUIDs.
 Ids missing from the batch response (deleted, or living in another project) are reported
 on stderr, never silently dropped — the same lesson as `wi updates --project`.
 
 ---
 
----
-
 ## Agent recipes — measuring a team from the board
 
-Three end-to-end pipelines. Every step is a **read**; nothing here writes to Azure DevOps. Measure
+Four end-to-end pipelines. Every step is a **read**; nothing here writes to Azure DevOps. Measure
 per sprint and per demand — the numbers below are about a *process*, and none of them are a
 per-person productivity metric.
 
@@ -140,7 +143,7 @@ view.
 
 **4. Release cadence that survives history cleanup.** Build **records** may be retained for as
 little as 30 days (the org maximum is 731), so counting build records months back silently
-undercounts. The build **number** (`AAAAMMDD.N`) encodes the date and a daily sequence and is
+undercounts. The build **number** (`YYYYMMDD.N`) encodes the date and a daily sequence and is
 carried by whatever records survive retention — measure cadence from the numbers (max `N` per
 date), never from the record count:
 
