@@ -198,7 +198,7 @@ parent comment (default 1). Markdown body, `--body-file` only.
 > ⚠️ **Azure does not check that the thread belongs to the PR in the URL.** A thread id from another PR is accepted
 > and the reply lands on that other PR, silently. Take the id from
 > `pr comments` of the same PR right before replying. The same holds for `edit-comment` and any raw PATCH on a thread.
-> `pr reply` (single and `--batch`), `pr edit-comment`, `pr close-thread` and `pr thread-status` check it for you: a
+> `pr reply` (single and `--batch`), `pr edit-comment`, `pr close-thread`, `pr thread-status` and `pr delete-thread` check it for you: a
 > thread that is not in the PR's own listing is refused before anything is written.
 
 ### Answer several threads at once (`--batch`)
@@ -281,13 +281,19 @@ status the thread already has changes nothing. Use this instead of `raw PATCH` o
 
 ```bash
 node index.js pr close-thread <pr-url> <threadId>                 # mark it closed
-node index.js pr delete-thread <pr-url> <threadId> [--comment <n>]  # delete a comment (default 1), then close the thread
+node index.js pr delete-thread <pr-url> <threadId> [--comment <n>]  # preview: the comment (default 1) and the status change
+node index.js pr delete-thread <pr-url> <threadId> [--comment <n>] --yes  # delete it, then close the thread
 ```
 
-Both write at once, with no preview. `close-thread` refuses a thread that is not in the PR's
-own listing. `delete-thread` reports a failed delete as a warning and still closes the thread;
-it does **not** check that the thread belongs to the PR, so take the id from `pr comments` of
-the same PR.
+`close-thread` writes at once, with no preview. Both refuse a thread that is not in the PR's own
+listing.
+
+`delete-thread` previews unless `--yes`: the thread, the comment's first 300 characters, how many
+other comments stay, and the status change. It deletes only **your own** comment (the PAT's
+identity): another person's finding is refused, since deleting it loses their text; resolve
+their thread with `close-thread` or `thread-status` instead. A missing or already deleted comment
+is refused too. If the delete fails the command exits 1 and the thread is **not** closed; the
+close is read back.
 
 ---
 
@@ -475,7 +481,7 @@ node index.js wi link <wi-url|id> --no-type  # omit the [Bug] tag
 Prints one line, ready to paste into a review or a report:
 
 ```
-[Pull Request 22838](https://dev.azure.com/contoso/Platform/_git/api/pullrequest/22838 "https://dev.azure.com/contoso/platform/_git/api/pullrequest/22838"): [api][PBI 67209] Fix chat ordering
+[Pull Request 22838](https://dev.azure.com/contoso/Platform/_git/api/pullrequest/22838 "https://dev.azure.com/contoso/platform/_git/api/pullrequest/22838"): [api][PBI 67209] Fix list ordering
 ```
 
 Both are **read-only**. The point is that the project is *resolved*, never assumed: for a

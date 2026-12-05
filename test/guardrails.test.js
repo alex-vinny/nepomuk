@@ -125,14 +125,14 @@ test('azureUrl: refuses to build a URL without a project', () => {
 
 test('prLinkLine: link title is the same URL lowercased', () => {
   const line = prLinkLine({
-    org: 'contoso', project: 'Platform', repo: 'svc-kanban', prId: 22838,
-    title: 'Fix chat ordering', wiId: 67209,
+    org: 'contoso', project: 'Platform', repo: 'svc-orders', prId: 22838,
+    title: 'Fix list ordering', wiId: 67209,
   });
   assert.strictEqual(
     line,
-    '[Pull Request 22838](https://dev.azure.com/contoso/Platform/_git/svc-kanban/pullrequest/22838 '
-    + '"https://dev.azure.com/contoso/platform/_git/svc-kanban/pullrequest/22838"): '
-    + '[svc-kanban][PBI 67209] Fix chat ordering'
+    '[Pull Request 22838](https://dev.azure.com/contoso/Platform/_git/svc-orders/pullrequest/22838 '
+    + '"https://dev.azure.com/contoso/platform/_git/svc-orders/pullrequest/22838"): '
+    + '[svc-orders][PBI 67209] Fix list ordering'
   );
 });
 

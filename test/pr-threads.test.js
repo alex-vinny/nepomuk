@@ -61,6 +61,7 @@ function fakeAzure() {
     writes: [],
     ignorePatch: false,
     failReplyOn: null,
+    failDeleteOn: null,
     head: HEAD,
     threads: {
       11: { id: 11, status: 'active', threadContext: { filePath: '/src/a.ts', rightFileStart: { line: 3 } },
@@ -69,6 +70,11 @@ function fakeAzure() {
         comments: [{ id: 1, author: { displayName: 'Reviewer' }, content: 'PR-level note', commentType: 'text' }] },
       13: { id: 13, status: 'fixed',
         comments: [{ id: 1, author: { displayName: 'Reviewer' }, content: 'already fixed', commentType: 'text' }] },
+      14: { id: 14, status: 'active', threadContext: { filePath: '/src/b.ts', rightFileStart: { line: 9 } },
+        comments: [
+          { id: 1, author: { id: 'ME-GUID', displayName: 'Me' }, content: 'My draft finding.', commentType: 'text' },
+          { id: 2, author: { id: 'OTHER-GUID', displayName: 'Author' }, content: 'Reply from the author.', commentType: 'text' },
+        ] },
     },
   };
   const prefix = '/acme/P/_apis/git/repositories/R/pullRequests/7';
@@ -82,6 +88,9 @@ function fakeAzure() {
       const body = raw ? JSON.parse(raw) : null;
       if (req.method !== 'GET') state.writes.push({ method: req.method, url, body });
 
+      if (req.method === 'GET' && url === '/acme/_apis/connectionData') {
+        return json(res, 200, { authenticatedUser: { id: 'ME-GUID', providerDisplayName: 'Me' } });
+      }
       if (req.method === 'GET' && url === `${prefix}/threads`) return json(res, 200, { value: Object.values(state.threads) });
       if (req.method === 'GET' && url === `${prefix}/iterations`) {
         return json(res, 200, { value: [{ id: 1, sourceRefCommit: { commitId: state.head } }] });
@@ -106,6 +115,13 @@ function fakeAzure() {
         return json(res, 200, c);
       }
       m = url.match(new RegExp(`^${prefix}/threads/(\\d+)/comments/(\\d+)$`));
+      if (m && req.method === 'DELETE') {
+        if (state.failDeleteOn === Number(m[1])) return json(res, 403, { message: 'fake: permission denied' });
+        const gone = (state.threads[m[1]] || { comments: [] }).comments.find((x) => x.id === Number(m[2]));
+        if (gone) gone.isDeleted = true;
+        res.writeHead(204);
+        return res.end();
+      }
       if (m && req.method === 'PATCH') {
         const c = (state.threads[m[1]] || { comments: [] }).comments.find((x) => x.id === Number(m[2])) || {};
         c.content = body.content;
@@ -402,4 +418,86 @@ test('unknown flags still abort the new commands before any request',() => withF
   assert.strictEqual(json.status, 1);
   assert.match(json.stderr, /--json is not supported by "pr thread-status"/);
   assert.deepStrictEqual(state.requests, []);
+}));
+
+// pr delete-thread
+
+const DEL = '/acme/P/_apis/git/repositories/R/pullRequests/7';
+
+test('pr delete-thread (CLI): without --yes it shows the comment and the status change, and writes nothing', () => withFake(async ({ cli, state }) => {
+  const res = await cli('pr', 'delete-thread', '7', '14');
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.match(res.stdout, /thread 14 \(\/src\/b\.ts:9\)/);
+  assert.match(res.stdout, /delete comment 1 by Me \(17 chars\) — 1 other comment\(s\) stay/);
+  assert.match(res.stdout, /My draft finding\./);
+  assert.match(res.stdout, /status: active → closed/);
+  assert.match(res.stdout, /DRY RUN — nothing was deleted/);
+  assert.deepStrictEqual(state.writes, []);
+  const dry = await cli('pr', 'delete-thread', '7', '14', '--yes', '--dry-run');
+  assert.strictEqual(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /DRY RUN/);
+  assert.deepStrictEqual(state.writes, [], '--dry-run wins over --yes');
+}));
+
+test('pr delete-thread (CLI): --yes deletes the comment, then closes the thread and reads it back', () => withFake(async ({ cli, state }) => {
+  const res = await cli('pr', 'delete-thread', '7', '14', '--yes');
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.deepStrictEqual(state.writes.map((w) => `${w.method} ${w.url}`), [
+    `DELETE ${DEL}/threads/14/comments/1`,
+    `PATCH ${DEL}/threads/14`,
+  ]);
+  const i = state.requests.indexOf(`PATCH ${DEL}/threads/14`);
+  assert.strictEqual(state.requests[i + 1], `GET ${DEL}/threads/14`, 'read back after the close');
+  assert.match(res.stdout, /Comment 1 deleted from thread 14\.\nThread 14 closed\./);
+  assert.strictEqual(state.threads[14].status, 'closed');
+}));
+
+test('pr delete-thread (CLI): a thread of another PR, a missing comment or a bad --comment write nothing', () => withFake(async ({ cli, state }) => {
+  const other = await cli('pr', 'delete-thread', '7', '99', '--yes');
+  assert.strictEqual(other.status, 1);
+  assert.match(other.stderr, /Thread 99 is not on PR #7\..*Nothing was deleted\./s);
+  const missing = await cli('pr', 'delete-thread', '7', '14', '--comment', '5', '--yes');
+  assert.strictEqual(missing.status, 1);
+  assert.match(missing.stderr, /Comment 5 is not in thread 14 of PR #7.*Nothing was deleted\./s);
+  const bad = await cli('pr', 'delete-thread', '7', '14', '--comment', 'x', '--yes');
+  assert.strictEqual(bad.status, 1);
+  assert.match(bad.stderr, /Invalid --comment: x/);
+  assert.deepStrictEqual(state.writes, []);
+}));
+
+test('pr delete-thread (CLI): another person\'s comment is refused, pointing at close-thread', () => withFake(async ({ cli, state }) => {
+  const reply = await cli('pr', 'delete-thread', '7', '14', '--comment', '2', '--yes');
+  assert.strictEqual(reply.status, 1);
+  assert.match(reply.stderr, /was written by Author, not by you \(Me\).*pr close-thread 7 14.*Nothing was deleted\./s);
+  // No author id in the listing: who wrote it cannot be told, so it is refused too.
+  const unknown = await cli('pr', 'delete-thread', '7', '12', '--yes');
+  assert.strictEqual(unknown.status, 1);
+  assert.match(unknown.stderr, /written by Reviewer, not by you/);
+  assert.deepStrictEqual(state.writes, []);
+}));
+
+test('pr delete-thread (CLI): a failed delete exits 1 and does not close the thread', () => withFake(async ({ cli, state }) => {
+  state.failDeleteOn = 14;
+  const res = await cli('pr', 'delete-thread', '7', '14', '--yes');
+  assert.strictEqual(res.status, 1);
+  assert.match(res.stderr, /Could not delete comment 1 from thread 14: .*The thread was not closed\./s);
+  assert.deepStrictEqual(state.writes.map((w) => w.method), ['DELETE']);
+  assert.strictEqual(state.threads[14].status, 'active');
+}));
+
+test('--help lists every pr and wi subcommand the dispatcher accepts', () => withFake(async ({ cli }) => {
+  const res = await cli('--help');
+  assert.strictEqual(res.status, 0, res.stderr);
+  const src = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8').replace(/\r\n/g, '\n');
+  const missing = [];
+  for (const group of ['pr', 'wi', 'build', 'repo', 'wiki', 'pool']) {
+    const block = src.slice(src.indexOf(`if (group === '${group}') {`));
+    const end = block.indexOf('\n  }\n');
+    for (const m of block.slice(0, end).matchAll(/sub === '([a-z-]+)'/g)) {
+      if (m[1] === 'history') continue; // alias of updates, named on its line
+      if (!new RegExp(`azure-connector ${group} +${m[1]}(?![a-z-])`).test(res.stdout)) missing.push(`${group} ${m[1]}`);
+    }
+  }
+  assert.deepStrictEqual(missing, []);
+  assert.match(res.stdout, /alias: wi history/);
 }));

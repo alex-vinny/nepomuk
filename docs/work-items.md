@@ -484,7 +484,7 @@ or fail with an Activity "not in the list of supported values" from that project
 Example — break a PBI into child tasks:
 ```bash
 node index.js wi create-task https://dev.azure.com/contoso/MyBoard/_workitems/edit/64898 \
-  "[A] CrmJobService: TimerTrigger" --estimate 4 --desc "Create the TimerTrigger function..." --yes
+  "[A] BillingJobService: TimerTrigger" --estimate 4 --desc "Create the TimerTrigger function..." --yes
 ```
 
 ## Create the Tasks of a plan

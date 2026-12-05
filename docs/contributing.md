@@ -70,12 +70,14 @@ the author e-mail, which commands accept `--json`, and the CLI end to end agains
 an ephemeral port — the preview writes nothing, `--yes` writes once and reads the PR back, a vote
 Azure did not keep is a failure, and `--json` on a text-only command is refused before any request.
 
-`pr-threads.test.js` covers `pr thread-status`, `pr reply --batch` and `pr edit-comment --append`
-against a fake Azure that, like the real one, accepts a thread id of another PR: an invalid status
-makes no request, the preview writes nothing, `--yes` writes once and reads the thread back, a
-foreign thread is refused, one bad batch item or a moved head posts nothing, a failure mid-batch
+`pr-threads.test.js` covers `pr thread-status`, `pr reply --batch`, `pr edit-comment --append` and
+`pr delete-thread` against a fake Azure that, like the real one, accepts a thread id of another PR: an
+invalid status makes no request, the preview writes nothing, `--yes` writes once and reads the thread
+back, a foreign thread is refused, one bad batch item or a moved head posts nothing, a failure mid-batch
 lists what landed, the batch writes nothing without `--yes`, `--append` keeps the original text,
-and `pr reply`, `pr edit-comment` and `pr close-thread` refuse a thread of another PR.
+`pr reply`, `pr edit-comment` and `pr close-thread` refuse a thread of another PR, and `delete-thread`
+refuses another person's comment and does not close the thread when the delete fails. It also checks
+that `--help` names every subcommand the dispatcher accepts.
 
 ## Workflow
 

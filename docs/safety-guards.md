@@ -13,7 +13,7 @@ override flags are in [AGENTS.md §8](../AGENTS.md#8-guards-that-can-refuse-a-wr
 |---|---|
 | **Unknown flags abort** | A misspelled flag exits 1 and nothing runs. Without it, a dropped `--yes` becomes a silent dry run and a misspelled guard flag is simply ignored. |
 | **`--json` only where it exists** | Asking a text-only command for JSON exits 1 instead of handing a parser text. |
-| **`--yes` on high-impact writes** | Merges, votes, CI re-runs and cancels, attachments, links, new items and batch replies print a preview and stop until you add `--yes`. The full table: [AGENTS.md §6](../AGENTS.md#6-which-commands-write). |
+| **`--yes` on high-impact writes** | Merges, votes, CI re-runs and cancels, attachments, links, new items, comment deletion and batch replies print a preview and stop until you add `--yes`. The full table: [AGENTS.md §6](../AGENTS.md#6-which-commands-write). |
 
 ## Pull requests
 
@@ -22,6 +22,8 @@ override flags are in [AGENTS.md §8](../AGENTS.md#8-guards-that-can-refuse-a-wr
 | **Inline anchor check** (on by default) | Resolves the file and line against the PR's latest iteration, fixes path casing, chooses the side, and refuses a line that doesn't exist. |
 | **`--expect-head <sha>`** | Refuses to post or vote when the PR head moved since you read the diff. A moved anchor still validates, so this is the only way to be sure the comment lands where you meant. |
 | **Duplicate threads** (on by default) | A second thread on the same file:line is almost always a repeated finding: it stops and lists the existing ones. |
+| **Thread belongs to the PR** (always on) | Azure applies a reply, edit, status change or delete to whichever PR owns the thread id. `pr reply`, `edit-comment`, `close-thread`, `thread-status` and `delete-thread` refuse a thread missing from the PR's own listing. |
+| **Your own comments only** (`delete-thread`) | Deleting a reviewer's finding loses their text: only a comment the PAT's identity wrote is deleted. A failed delete leaves the thread open. |
 | **All-or-nothing batches** | `pr comment --batch` and `pr reply --batch` validate every item before posting the first, so a review lands whole or not at all. |
 | **`pr complete` checks** | Refuses a draft, inactive or conflicting PR, pending policies without `--bypass`/`--auto`, and a bypass over a negative vote without `--force`. |
 
@@ -40,6 +42,7 @@ override flags are in [AGENTS.md §8](../AGENTS.md#8-guards-that-can-refuse-a-wr
 | **Create preflight** | `wi create` and `create-task(s)` check field syntax, content and picklist values before the preview, and `wi create` also runs the board's rules, so its dry run never promises a create that Azure would refuse. |
 | **Hours guard** (on by default) | `wi complete` and `wi set-estimate` refuse a type without the hours field and check the board's rules first. |
 
-Every guard can be overridden with an explicit flag (`--force`, `--no-validate`,
+Most guards can be overridden with an explicit flag (`--force`, `--no-validate`,
 `--allow-duplicate`, `--no-preflight`, `--allow-same-level`, `--allow-hidden`). An override is
-always a deliberate choice, never what a typo produces.
+always a deliberate choice, never what a typo produces. The thread check and the own-comment
+rule of `delete-thread` have no override.

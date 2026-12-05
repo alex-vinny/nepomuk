@@ -28,16 +28,17 @@ call, with the checks built in rather than left to the caller.
 
 ## What makes it different
 
-- **Risky writes preview first.** Merges, votes, CI re-runs and cancels, attachments, links and
-  new items show what they would do and stop until you add `--yes`. PR comments, field edits,
+- **Risky writes preview first.** Merges, votes, CI re-runs and cancels, attachments, links,
+  comment deletion and new items show what they would do and stop until you add `--yes`. PR comments, field edits,
   hours and state changes take `--dry-run`. [AGENTS.md §6](AGENTS.md#6-which-commands-write) lists every
   command that writes and how it is gated.
 - **A typo never turns into a different command.** An unknown flag aborts the run with exit 1, so
   a misspelled `--yes` can't quietly become a dry run, and a misspelled guard flag can't be skipped.
 - **Guards for the silent failures.** Inline comments are checked against the PR's latest iteration,
-  and `--expect-head` refuses to post on a head that moved. Duplicate threads are caught. A field
-  rewrite that would lose a fact (`--verify`), markup the form won't render, a state change the
-  board's rules will reject, a same-level parent/child link: all refused before anything is written.
+  and `--expect-head` refuses to post on a head that moved. Duplicate threads are caught, and a
+  reply, status change or delete aimed at another PR's thread is refused. A field rewrite that
+  would lose a fact (`--verify`), markup the form won't render, a state change the board's rules
+  will reject, a same-level parent/child link: all refused before anything is written.
   See [Safety guards](docs/safety-guards.md).
 - **Built for machines and people.** `--json` on read commands, a strict stdout/stderr split,
   documented exit codes, and an [operating contract](AGENTS.md) an agent can read before its first call.
