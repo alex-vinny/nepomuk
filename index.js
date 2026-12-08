@@ -1654,6 +1654,24 @@ async function cmdPrAttach(rawUrl, filePath, flags, config) {
   console.log(`\nMarkdown:\n${markdown}`);
 }
 
+// What can be checked on this machine about the images a body points at: kind, name, that
+// each file exists and its size. Dies with `nothing` appended on the first problem.
+function checkLocalImages(refs, nothing) {
+  let uploads;
+  try {
+    uploads = pr.planImageUploads(refs);
+  } catch (err) {
+    die(`${err.message}\n${nothing}`);
+  }
+  for (const u of uploads) {
+    let st;
+    try { st = fs.statSync(u.file); } catch { die(`Image "${u.refs[0]}" not found (resolved to ${u.file}). ${nothing}`); }
+    if (st.isDirectory()) die(`Image "${u.refs[0]}" is a directory. ${nothing}`);
+    u.bytes = st.size;
+  }
+  return uploads;
+}
+
 // Local images in a PR markdown body (`![alt](./shot.png)`). Azure cannot reach a file
 // on this machine, so without this the post would show a broken image and say nothing.
 // Refused unless --attach-images; with it, every file is checked (name, size, hash
@@ -1670,18 +1688,7 @@ async function planPrBodyImages({ content, bodyFile, flags, config, p }) {
       + 'Azure cannot reach a file on this machine, so the post would show a broken image. Nothing was posted.\n'
       + 'Re-run with --attach-images to upload them to the PR and link them, or replace them with urls.');
   }
-  let uploads;
-  try {
-    uploads = pr.planImageUploads(refs);
-  } catch (err) {
-    die(`${err.message}\nNothing was posted.`);
-  }
-  for (const u of uploads) {
-    let st;
-    try { st = fs.statSync(u.file); } catch { die(`Image "${u.refs[0]}" not found (resolved to ${u.file}). Nothing was posted.`); }
-    if (st.isDirectory()) die(`Image "${u.refs[0]}" is a directory. Nothing was posted.`);
-    u.bytes = st.size;
-  }
+  const uploads = checkLocalImages(refs, 'Nothing was posted.');
 
   const target = await lookupPrForAttach(config, p, uploads[0].name);
   const base = `${config.baseUrl}/${p.org || config.org}`;
@@ -1769,23 +1776,31 @@ async function cmdPrCreate(rawUrl, flags, config) {
     catch (e) { die(`Could not read description file "${descFile}": ${e.message}`); }
   }
 
-  // An image upload needs the PR to exist, so a local image cannot ride along here.
+  // A PR attachment needs the PR to exist: with --attach-images every file is checked here,
+  // and uploaded after the create (see attachNewPrImages).
   const localImages = pr.findLocalImageRefs(description, {
     baseDir: descFile ? path.dirname(path.resolve(descFile)) : process.cwd(),
   });
-  if (localImages.length) {
-    die(`The description points at ${localImages.length} local image(s) (${localImages.map((r) => r.ref).join(', ')}), `
-      + 'and a PR attachment needs the PR to exist. Create the PR without them, then run '
-      + '`pr set-desc <pr> --body-file <path> --attach-images`. Nothing was created.');
+  if (localImages.length && !flags['attach-images']) {
+    die(`The description points at ${localImages.length} local image(s) (${localImages.map((r) => r.ref).join(', ')}). `
+      + 'Azure cannot reach a file on this machine, so the PR would show a broken image. '
+      + 'Re-run with --attach-images to create the PR, upload them to it and link them, or replace them with urls. '
+      + 'Nothing was created.');
   }
+  const images = localImages.length
+    ? await planNewPrImages({ content: description, refs: localImages, config, org, project, repo })
+    : null;
 
   // Azure DevOps caps a PR description at 4000 characters (the API answers HTTP 400
   // "A description for a pull request must not be longer than 4000 characters").
   // Validate before the call so the failure is a clear message, not an opaque 400.
   const MAX_PR_DESCRIPTION = 4000;
-  if (description.length > MAX_PR_DESCRIPTION) {
-    die(`PR description has ${description.length} characters; Azure DevOps allows at most ${MAX_PR_DESCRIPTION}. `
-      + `Trim it (e.g. keep the summary in the description and move extra detail into a PR comment after creation).`);
+  const measured = images ? images.preview : description;
+  if (measured.length > MAX_PR_DESCRIPTION) {
+    die(`PR description has ${measured.length} characters${images ? ' once the image urls are in' : ''}; `
+      + `Azure DevOps allows at most ${MAX_PR_DESCRIPTION}. `
+      + `Trim it (e.g. keep the summary in the description and move extra detail into a PR comment after creation). `
+      + 'Nothing was created.');
   }
 
   const isDraft = !!flags.draft;
@@ -1801,8 +1816,9 @@ async function cmdPrCreate(rawUrl, flags, config) {
     console.log(`DRY RUN — nothing was created. Would open in ${project}/${repo}:`);
     console.log(`  ${source} → ${target}${isDraft ? ' (draft)' : ''}`);
     console.log(`  title: ${flags.title}`);
-    console.log(`  description: ${description.length} char(s)`);
+    console.log(`  description: ${measured.length} char(s)${images ? ' with the image urls' : ''}`);
     if (ids.length) console.log(`  link work item(s): ${ids.map((w) => `#${w}`).join(', ')}`);
+    if (images) printImagePlan(images);
     return;
   }
 
@@ -1824,11 +1840,74 @@ async function cmdPrCreate(rawUrl, flags, config) {
       console.error(`Could not link work item #${wid}: ${e.message}`);
     }
   }
-  // A link that failed is not a success: the PR exists, so say how to finish instead of exiting 0.
-  if (failed.length) {
-    die(`PR #${prId} was created, but ${failed.length} work item link(s) failed. Link them with `
-      + `${failed.map((w) => `\`wi link-pr ${w} ${prId} --yes\``).join(', ')}.`);
+  let imageError = null;
+  if (images) {
+    try {
+      const final = await attachNewPrImages({ images, config, org, project, repo, prId, projectId, repoId });
+      if (final.length > MAX_PR_DESCRIPTION) {
+        throw new Error(`with the real urls the description has ${final.length} characters (max ${MAX_PR_DESCRIPTION}); trim it`);
+      }
+      await pr.updatePullRequest({ config, org, project, repo, prId, description: final });
+      console.log(`Attached ${images.uploads.length} image(s) and linked them in the description.`);
+    } catch (e) {
+      imageError = e.message;
+      console.error(`Could not attach the images: ${e.message}`);
+    }
   }
+
+  // A link or an image that failed is not a success: the PR exists, so say how to finish instead of exiting 0.
+  const unfinished = [];
+  if (failed.length) {
+    unfinished.push(`${failed.length} work item link(s) failed. Link them with `
+      + `${failed.map((w) => `\`wi link-pr ${w} ${prId} --yes\``).join(', ')}`);
+  }
+  if (imageError) {
+    unfinished.push('the images are not in the description. Finish with '
+      + `\`pr set-desc ${prId} --body-file ${descFile || '<file with the description>'} --attach-images\` `
+      + '(files already uploaded are reused)');
+  }
+  if (unfinished.length) die(`PR #${prId} was created, but ${unfinished.join('; and ')}.`);
+}
+
+// The local checks of `pr create --attach-images`, before the PR exists: every file is read
+// and passes the intrinsic checks (kind, name, size). The urls in the preview use the repo's
+// real ids and the largest PR id, so the length check never comes out short.
+async function planNewPrImages({ content, refs, config, org, project, repo }) {
+  const uploads = checkLocalImages(refs, 'Nothing was created.');
+  for (const u of uploads) {
+    u.buffer = fs.readFileSync(u.file);
+    const check = pr.checkPrAttachment({ fileName: u.name, size: u.bytes, sha1: pr.sha1Hex(u.buffer), existing: [] });
+    if (!check.ok) die(`${check.message}\nNothing was created.`);
+    u.action = 'upload';
+  }
+  let r;
+  try {
+    r = await repoLib.getRepo({ config, org, project, repo });
+  } catch (e) {
+    die(`Could not read repository "${repo}" in project "${project}": ${e.message}\nNothing was created.`);
+  }
+  const projectId = r && r.project && r.project.id;
+  if (!r || !r.id || !projectId) die(`Could not read the ids of repository "${repo}". Nothing was created.`);
+  const base = `${config.baseUrl}/${org || config.org}`;
+  for (const u of uploads) {
+    u.url = pr.predictedAttachmentUrl({ base, projectId, repoId: r.id, prId: 2147483647, fileName: u.name });
+  }
+  const byFile = new Map(uploads.map((u) => [u.file, u]));
+  const render = () => pr.rewriteImageRefs(content, refs, (ref) => byFile.get(path.resolve(ref.file)).url);
+  return { uploads, preview: render(), render };
+}
+
+// Uploads the planned images to the PR just created and returns the description with their urls.
+async function attachNewPrImages({ images, config, org, project, repo, prId, projectId, repoId }) {
+  if (!projectId || !repoId) throw new Error('the create response has no repository and project ids');
+  for (const u of images.uploads) {
+    const result = await pr.attachToPullRequest({
+      config, org, project, repo, prId, projectId, repoId, fileName: u.name, buffer: u.buffer, existing: [],
+    });
+    u.url = result.attachment.url;
+    console.error(`  attached: ${u.name} (${u.bytes} bytes)${result.recovered ? ' — confirmed after an error' : ''}`);
+  }
+  return images.render();
 }
 
 // ── Work item commands ─────────────────────────────────────────────────────
@@ -4219,8 +4298,10 @@ Usage:
   azure-connector pr get           <pr-url|pr-id> [--project <p>] [--repo <r>] [--full] [--json]   # always lists linked work items; --full adds votes + thread counts
   azure-connector pr link          <pr-url|pr-id> [--wi <id> | --no-wi]          # print the canonical Markdown reference line (project read from the PR, never assumed)
   azure-connector pr list          <repo-url> | --project <p> --repo <r> [--status active|completed|abandoned|all] [--target <branch>] [--top <n>] [--since <YYYY-MM-DD>] [--json]
-  azure-connector pr create        <repo-url|pr-create-url> --title "<t>" [--source <branch>] [--target <branch>] [--desc "<text>"|--desc-file <path>|--body-file <path>] [--work-items 65019,123] [--draft] [--dry-run]
+  azure-connector pr create        <repo-url|pr-create-url> --title "<t>" [--source <branch>] [--target <branch>] [--desc "<text>"|--desc-file <path>|--body-file <path>] [--work-items 65019,123] [--draft] [--attach-images] [--dry-run]
                                    # writes without --yes; --dry-run previews. Description max 4000 chars; a work-item link that fails exits 1 (the PR exists)
+                                   # --attach-images: a description with ![alt](./local.png) is checked before the create, then each image
+                                   # is uploaded to the new PR and linked; without the flag such a description is refused
   azure-connector pr diff          <pr-url|pr-id> [--full]               # unified diff of every changed file; --full (alias --content) dumps whole file contents instead; --patch is accepted (the default)
   azure-connector pr comments      <pr-url|pr-id> [--json]                          # threads + replies; --json = thread id, status, file:line, comments (author name only, no e-mail)
   azure-connector pr comment       <pr-url> --body-file <path> [--file <path> --line <n>] [--dry-run] [--no-validate] [--attach-images]   # Markdown file; inline text is not supported
