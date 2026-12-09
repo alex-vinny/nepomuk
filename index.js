@@ -4360,7 +4360,7 @@ Usage:
   azure-connector wi delete-comment <wi-url> <commentId> [--yes]   # delete one of YOUR comments (id via wi comments --ids); previews unless --yes
   azure-connector wi set-state   <wi-url> "<state>" [--field <Ref>=<value>]... [--dry-run]   # e.g. "In Progress", "Done"; --field fills what the transition requires in the same PATCH
   azure-connector wi set-estimate <wi-url> <hours> [--no-preflight] [--dry-run]   # opens a task: OriginalEstimate + RemainingWork (never CompletedWork); type fields checked, preflighted
-  azure-connector wi complete    <wi-url> --hours <n> [--state "Done"] [--assignee <email>] [--no-preflight] [--dry-run] # CompletedWork = n, RemainingWork = 0; the state changes only with --state; always one PATCH, preflighted (a type without CompletedWork is refused)
+  azure-connector wi complete    <wi-url> --hours <n> [--state "Done"] [--assignee <email>] [--no-preflight] [--dry-run] # CompletedWork = n, RemainingWork = 0 (left empty when the board rejects a value there, e.g. a Done that keeps it empty); the state changes only with --state; always one PATCH, preflighted (a type without CompletedWork is refused)
   azure-connector wi link-pr    <wi-url> <pr-url|pr-id> [--yes]   # link an existing PR to the work item; previews unless --yes; an existing link is left alone
   azure-connector wi add-link    <wi-url|id> <target-url|id> [--type related|parent|child|predecessor|successor|duplicate|duplicate-of] [--comment "<t>"] [--yes]
                                  # link two work items (default: related); skips an existing identical link; dry-run unless --yes

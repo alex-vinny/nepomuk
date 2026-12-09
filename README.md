@@ -1527,7 +1527,7 @@ never exposed on the command line (inline PATs get blocked as credential leaks).
 > ⚠️ **This is the *opening* move, not the closing one.** `set-estimate` writes
 > `OriginalEstimate` + `RemainingWork` — it never touches `CompletedWork`, despite a name that
 > reads like it might. To **close** a task use `wi complete <wi-url|id> --hours N --state "Done"`, which sets
-> `CompletedWork = N`, `RemainingWork = 0` and the state in one PATCH. Boards that require `CompletedWork` to reach
+> `CompletedWork = N`, `RemainingWork = 0` (or empty, see below) and the state in one PATCH. Boards that require `CompletedWork` to reach
 > `Done` (`Task`, and `Bug Task`) will reject the transition if you only ran `set-estimate`.
 
 ---
@@ -1542,7 +1542,9 @@ node index.js wi complete <wi-url|id> --hours 6 --dry-run                # valid
 ```
 
 Sets `CompletedWork = n` and `RemainingWork = 0` — the closing move to `set-estimate`'s
-opening one. A board that gates `Done` on `CompletedWork` rejects the transition until this
+opening one. When the preflight shows the board rejects any value in `RemainingWork`
+(`TF401320 … InvalidNotEmpty`, e.g. a `Done` that keeps it empty), the field is left out of the
+PATCH and stays empty; the output says so. A board that gates `Done` on `CompletedWork` rejects the transition until this
 has run.
 
 **The state moves only with `--state`.** Without it the command records the hours and the
