@@ -7,6 +7,7 @@
   "patName": "my token",
   "patValidTo": "2030-01-31",
   "patWarnDays": 30,
+  "requireYes": false,
 
   "defaultProfile": "your-org",
   "profiles": {

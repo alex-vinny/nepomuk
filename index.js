@@ -186,11 +186,17 @@ function unknownFlags(flags, known = KNOWN_FLAGS) {
 // had the structured output. The list below is every command that really emits JSON;
 // on any other, --json is refused up front, like an unknown flag.
 const JSON_COMMANDS = new Set([
-  'sprints', 'iterations', 'create-repo',
+  'sprints', 'iterations', 'create-repo', 'raw',
   'repo list', 'repo get', 'repo refs',
   'pr get', 'pr list', 'pr comments', 'pr attachments', 'pr attach', 'pr timeline',
   'wi get', 'wi search', 'wi missing', 'wi relations', 'wi updates', 'wi history', 'wi attach',
   'build list', 'build last', 'pool queue',
+]);
+
+// The writes that run without --yes and take --dry-run. Under requireYes they preview unless --yes.
+const DRY_RUN_WRITES = new Set([
+  'pr create', 'pr comment', 'pr reply', 'pr edit-comment', 'pr set-desc',
+  'wi set-field', 'wi set-state', 'wi complete', 'wi comment', 'wi edit-comment', 'wi set-estimate',
 ]);
 
 /** Pure: does `<group> [sub]` emit JSON under --json? Groups without subcommands match on the group. */
@@ -1810,9 +1816,34 @@ async function cmdPrCreate(rawUrl, flags, config) {
   const badIds = ids.filter((wid) => !/^\d+$/.test(wid));
   if (badIds.length) die(`--work-items takes numeric ids separated by commas; got ${badIds.join(', ')}. Nothing was created.`);
 
+  // Azure keeps one active PR per source → target and refuses a second one only at the
+  // create call. Looking first names the PR that already exists, before any upload, and
+  // lets --dry-run say the create would be refused. A failed lookup does not block: the
+  // create call is still the final check.
+  let existing = null;
+  try {
+    const found = await pr.findPullRequestsByBranch({ config, org, project, repo, sourceRef: source, targetRef: target, status: 'active' });
+    existing = ((found && found.value) || [])[0] || null;
+  } catch (e) {
+    console.error(`Could not check for an active PR from ${source} to ${target}: ${e.message}`);
+  }
+  const existingLine = existing
+    ? `PR #${existing.pullRequestId}${existing.isDraft ? ' (draft)' : ''} "${existing.title}" is already active from ${source} to ${target}: `
+      + `${config.baseUrl}/${org}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repo)}/pullrequest/${existing.pullRequestId}`
+    : null;
+  const existingFix = existing
+    ? `Azure allows one active PR per source and target. Push to ${source} to update PR #${existing.pullRequestId}, `
+      + `change its text with pr set-desc ${existing.pullRequestId}, or abandon it first.`
+    : null;
+
   // pr create writes without --yes (callers print it as a ready-to-run line); --dry-run
-  // shows what would be created after every local check above.
+  // shows what would be created after every check above.
   if (flags['dry-run']) {
+    if (existing) {
+      console.log(`DRY RUN — the create would be refused. ${existingLine}`);
+      console.log(existingFix);
+      return;
+    }
     console.log(`DRY RUN — nothing was created. Would open in ${project}/${repo}:`);
     console.log(`  ${source} → ${target}${isDraft ? ' (draft)' : ''}`);
     console.log(`  title: ${flags.title}`);
@@ -1821,6 +1852,8 @@ async function cmdPrCreate(rawUrl, flags, config) {
     if (images) printImagePlan(images);
     return;
   }
+
+  if (existing) die(`${existingLine}\n${existingFix}\nNothing was created.`);
 
   const created = await pr.createPullRequest({ config, org, project, repo, sourceRef: source, targetRef: target, title: flags.title, description, isDraft });
   const prId = created.pullRequestId;
@@ -3876,6 +3909,25 @@ function isTextContentType(contentType, buffer) {
     || /\+(json|xml)$/.test(t);
 }
 
+// POSTs that only read: Azure takes the query in the body. Matched on the url path, any case.
+// Everything else that is not GET/HEAD/OPTIONS writes and needs --yes.
+const RAW_READ_POSTS = [
+  /\/_apis\/wit\/wiql\/?$/i,                                         // WIQL query
+  /\/_apis\/wit\/workitemsbatch\/?$/i,                               // work items by id
+  /\/_apis\/git\/repositories\/[^/]+\/(commitsbatch|itemsbatch|pullrequestquery)\/?$/i,
+  /\/_apis\/search\/(code|workitem|wiki|package)searchresults\/?$/i, // almsearch.dev.azure.com
+];
+
+/** Pure: does `raw <method> <url>` only read? GET/HEAD/OPTIONS, or a POST in RAW_READ_POSTS. */
+function rawIsRead(method, url) {
+  const m = String(method || '').toUpperCase();
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return true;
+  if (m !== 'POST') return false;
+  let pathname;
+  try { pathname = new URL(url).pathname; } catch { pathname = String(url).split(/[?#]/)[0]; }
+  return RAW_READ_POSTS.some((re) => re.test(pathname));
+}
+
 async function cmdRaw(method, apiPath, body, config, flags = {}) {
   if (!method || method === true) die('Usage: raw <METHOD> <path|url> [json|@file] [--out <file>]');
   if (!apiPath || apiPath === true) die('Usage: raw <METHOD> <path|url> [json|@file] [--out <file>]');
@@ -3914,6 +3966,25 @@ async function cmdRaw(method, apiPath, body, config, flags = {}) {
   }
 
   const contentType = rawContentType(m, url, flags['content-type']);
+  if (!rawIsRead(m, url) && !writeConfirmed(flags)) {
+    const text = payload === undefined ? '' : JSON.stringify(payload, null, 2);
+    if (flags.json) {
+      console.log(JSON.stringify({ dryRun: true, method: m, url, contentType, body: payload === undefined ? null : payload }, null, 2));
+      return;
+    }
+    console.log(`DRY RUN — nothing was sent. raw ${m} ${url}`);
+    console.log(`  content-type: ${contentType}`);
+    if (text) {
+      const lines = text.split('\n');
+      console.log(`  body: ${Buffer.byteLength(text)} bytes`);
+      for (const l of lines.slice(0, 10)) console.log(`    ${l}`);
+      if (lines.length > 10) console.log(`    … ${lines.length - 10} more line(s)`);
+    } else {
+      console.log('  body: none');
+    }
+    console.log('Re-run with --yes to send it. A wrapped command (pr …, wi …) previews and guards the same write.');
+    return;
+  }
   const { data, headers, buffer } = await request(url, {
     method: m, pat: config.pat, body: payload, headers: { 'Content-Type': contentType }, returnResponse: true,
   });
@@ -4285,7 +4356,9 @@ Usage:
   azure-connector config [--pat <token>] [--org <org>] [--project <p>] [--repo <r>] [--base-url <url>] [--pat-valid-to <YYYY-MM-DD>] [--pat-name "<name>"] [--pat-warn-days <n>]
   azure-connector pat check        # validate the PAT (connectionData) + show name/expiry/days-left
   azure-connector whoami [--profile <name>]                       # verify auth; print the org + visible projects
-  azure-connector raw <METHOD> <path|url> [<json>|@<file>] [--content-type <t>] [--out <file>]   # raw REST call (path appended to the org base; api-version added; work item create/PATCH sent as json-patch+json)
+  azure-connector raw <METHOD> <path|url> [<json>|@<file>] [--content-type <t>] [--out <file>] [--yes] [--dry-run] [--json]   # raw REST call (path appended to the org base; api-version added; work item create/PATCH sent as json-patch+json)
+                                   # GET/HEAD/OPTIONS and read-only POSTs (wiql, workitemsbatch, commitsbatch, itemsbatch, pullrequestquery,
+                                   # *searchresults) run at once; any other method previews unless --yes (--json: the preview as JSON)
                                    # --out (GET only) saves the response bytes to <file> and prints path, size and type;
                                    # without it a binary response (image/*, octet-stream, zip, pdf...) exits 1 and prints nothing
   azure-connector create-repo <name> [--project <p>] [--yes] [--json]   # create an empty git repository; previews unless --yes
@@ -4300,6 +4373,7 @@ Usage:
   azure-connector pr list          <repo-url> | --project <p> --repo <r> [--status active|completed|abandoned|all] [--target <branch>] [--top <n>] [--since <YYYY-MM-DD>] [--json]
   azure-connector pr create        <repo-url|pr-create-url> --title "<t>" [--source <branch>] [--target <branch>] [--desc "<text>"|--desc-file <path>|--body-file <path>] [--work-items 65019,123] [--draft] [--attach-images] [--dry-run]
                                    # writes without --yes; --dry-run previews. Description max 4000 chars; a work-item link that fails exits 1 (the PR exists)
+                                   # an active PR for the same source → target is named and nothing is created (Azure allows one)
                                    # --attach-images: a description with ![alt](./local.png) is checked before the create, then each image
                                    # is uploaded to the new PR and linked; without the flag such a description is refused
   azure-connector pr diff          <pr-url|pr-id> [--full]               # unified diff of every changed file; --full (alias --content) dumps whole file contents instead; --patch is accepted (the default)
@@ -4417,10 +4491,13 @@ Flags on every command:
   An unknown or misspelled flag exits 1 before anything runs (with a "did you mean" hint); --no-strict-flags
   turns that into a warning, for unattended pipelines only. A command marked "previews unless --yes" writes nothing
   without --yes, and --dry-run wins over --yes; one that lists [--dry-run] writes unless you pass it.
+  --yes is accepted by every command. With AZURE_CONNECTOR_REQUIRE_YES=1 (or "requireYes": true in the config)
+  the [--dry-run] writes preview too unless --yes.
 
 Configuration (in priority order):
   1. Env vars: AZURE_PAT, AZURE_ORG, AZURE_PROJECT, AZURE_REPO, AZURE_BASE_URL, AZURE_PROFILE, AZURE_PAT_VALID_TO, AZURE_PAT_NAME, AZURE_PAT_WARN_DAYS, AZURE_PREFLIGHT
      AZURE_MAX_RETRIES (default 3) retries 408/409/429/5xx and transient network errors; 0 turns retries off
+     AZURE_CONNECTOR_REQUIRE_YES=1 every write previews unless --yes (wins over "requireYes" in the config file)
   2. Config file: ~/.azure-connector.json  (override path with AZURE_CONFIG_FILE)
   3. Default baseUrl=https://dev.azure.com
 
@@ -4504,6 +4581,14 @@ async function main() {
   if (group === 'pat') {
     if (sub === 'check' || !sub) return cmdPatCheck(config);
     die(`Unknown pat subcommand: ${sub}. Try: pat check`);
+  }
+
+  // Strict mode (AZURE_CONNECTOR_REQUIRE_YES / "requireYes"): the writes that otherwise run at
+  // once preview unless --yes. The rest already need --yes; outside strict mode --yes is accepted
+  // by every command and changes nothing here, so a caller can always pass it.
+  if (config.requireYes && DRY_RUN_WRITES.has(`${group} ${sub}`) && !flags.yes && !flags['dry-run']) {
+    flags['dry-run'] = true;
+    console.error('-- requireYes is on (AZURE_CONNECTOR_REQUIRE_YES or "requireYes" in the config): preview only. Re-run with --yes to write.');
   }
 
   if (group === 'whoami') return cmdWhoami(config);
@@ -4625,4 +4710,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, writeConfirmed, knownFlagsFor, withWorkItemProject, normalizeAzureRepoPath, demangleMsysArg, unescapeDescription, needPrUrlOrId, needWorkItemUrlOrId, supportsJson, JSON_COMMANDS, rawContentType, isTextContentType };
+module.exports = { parseArgs, writeConfirmed, rawIsRead, RAW_READ_POSTS, DRY_RUN_WRITES, knownFlagsFor, withWorkItemProject, normalizeAzureRepoPath, demangleMsysArg, unescapeDescription, needPrUrlOrId, needWorkItemUrlOrId, supportsJson, JSON_COMMANDS, rawContentType, isTextContentType };
