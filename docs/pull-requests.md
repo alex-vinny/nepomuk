@@ -51,6 +51,12 @@ node index.js pr create "<repo-url>" --source my-branch --target main --title ".
 > rewritten with the urls (the 4000-character limit counts them). `--dry-run` shows the plan. If an
 > upload fails, the PR exists, the command exits 1, and the error names the
 > `pr set-desc <id> --body-file <path> --attach-images` that finishes it.
+>
+> Azure keeps one active PR per source and target. Before anything is created, `pr create` lists the
+> active PRs from the same source to the same target; if it finds one, it names it with its url and
+> creates nothing (push to the branch to update it, or `pr set-desc` to change its text). `--dry-run`
+> says the create would be refused. A lookup that fails only warns on stderr, since Azure's create
+> call refuses the duplicate anyway.
 
 Accepts a repo URL (`.../_git/{repo}`) or a `pullrequestcreate` URL. `--source`/`--target`
 take a bare branch or a full `refs/heads/...` ref; if omitted, they are read from a

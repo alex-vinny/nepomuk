@@ -29,9 +29,9 @@ call, with the checks built in rather than left to the caller.
 ## What makes it different
 
 - **Risky writes preview first.** Merges, abandons, votes, thread status, CI re-runs and cancels,
-  attachments, links, comment deletion, new items and new repos show what they would do and stop until you
+  attachments, links, comment deletion, new items, new repos and `raw` writes show what they would do and stop until you
   add `--yes` (and `--dry-run` wins over `--yes`). Comments, field edits, hours, state changes and new PRs
-  take `--dry-run`. [AGENTS.md §6](AGENTS.md#6-which-commands-write) lists every
+  take `--dry-run`, or wait for `--yes` too in strict mode (`AZURE_CONNECTOR_REQUIRE_YES=1`). [AGENTS.md §6](AGENTS.md#6-which-commands-write) lists every
   command that writes and how it is gated.
 - **A typo never turns into a different command.** An unknown flag aborts the run with exit 1, so
   a misspelled `--yes` can't quietly become a dry run, and a misspelled guard flag can't be skipped.

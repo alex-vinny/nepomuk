@@ -61,7 +61,7 @@ ERROR: --json is not supported by "pr diff" — nothing was run. ...
 ```
 
 - Exit **1**, and no request is made. The message lists every command that does emit JSON.
-- Commands that emit JSON: `sprints` (alias `iterations`), `create-repo`, `repo list|get|refs`,
+- Commands that emit JSON: `sprints` (alias `iterations`), `create-repo`, `raw` (the write preview; a response is printed as Azure sent it), `repo list|get|refs`,
   `pr get|list|comments|attachments|attach|timeline`, `wi get|search|missing|relations|updates|attach` (`wi history` = `wi updates`),
   `build list|last`, `pool queue`. `JSON_COMMANDS` is the source of truth.
 - `--no-strict-flags` does not relax this one: there is no reading of "prose, but as JSON".
@@ -141,8 +141,12 @@ A PAT is scoped to one Azure DevOps org, so multi-org support is one profile per
 | `AZURE_PAT_VALID_TO` / `AZURE_PAT_NAME` / `AZURE_PAT_WARN_DAYS` | Override the locally recorded expiry, label and warning window (default 30 days). |
 | `AZURE_PREFLIGHT=1` | Network-validate the PAT before every command. Off by default: it costs a round trip, and a real call already reports auth errors clearly. |
 | `AZURE_MAX_RETRIES` | Retries per request. Default `3` → up to 4 attempts. `0` disables. |
+| `AZURE_CONNECTOR_REQUIRE_YES` | `1`/`true`/`yes`/`on` turns on strict mode: the writes that otherwise run at once (`pr create`, `pr comment`, `reply`, `edit-comment`, `set-desc`, `wi set-field`, `set-state`, `complete`, `comment`, `edit-comment`, `set-estimate`) preview unless `--yes`, and say so on stderr. Wins over `"requireYes"` in the active profile or the top level of the config file. Off by default. |
 | `AZURE_CONFIG_FILE` | Path to the config file. Default `~/.azure-connector.json`. |
 | `AZURE_CONNECTOR_TOOL_DIR` | Folder searched for `generated-blocks.json`. Default: the folder of `index.js`. The tests point it at a temp folder. |
+
+`"requireYes": true` in a profile or at the top level of the config file is the same strict mode as
+`AZURE_CONNECTOR_REQUIRE_YES`; the env var wins when both are set.
 
 `patEnv` in a profile names an environment variable to read the PAT from at runtime, so
 no secret sits on disk. Prefer it when a secret store is available.
@@ -213,11 +217,11 @@ effect the moment it is invoked.**
 |---|---|---|
 | `config` (with a setter flag) | local file | none |
 | `config` (no flags), `pat check`, `whoami` | no | — |
-| `raw` | **depends on `<METHOD>`**; `raw GET --out <file>` writes only that local file | none — `raw POST/PATCH/PUT/DELETE` writes immediately. `--out` is GET-only (other methods refused before the request); a binary response without `--out` exits 1 and prints nothing |
+| `raw` | **depends on `<METHOD>`**; `raw GET --out <file>` writes only that local file | GET/HEAD/OPTIONS and the read-only POSTs (`/_apis/wit/wiql`, `workitemsbatch`, a repo's `commitsbatch`/`itemsbatch`/`pullrequestquery`, `_apis/search/*searchresults`; `RAW_READ_POSTS` in `index.js`) run at once. Every other method **requires `--yes`**; previews otherwise (method, url, content type, body), as `{"dryRun":true,…}` under `--json`. `--out` is GET-only (other methods refused before the request); a binary response without `--out` exits 1 and prints nothing |
 | `create-repo` | **yes** | **requires `--yes`**; previews otherwise (under `--json` the preview is `{"dryRun":true,…}`) |
 | `sprints`, `repo list\|get\|refs` | no | — |
 | `pr get\|list\|diff\|comments\|timeline\|link\|attachments` | no | — |
-| `pr create` | **yes** | `--dry-run` (no `--yes`: callers print it as a ready-to-run line); description length and local images checked first; with `--attach-images` the images are uploaded after the create; a work-item link or an image upload that fails exits 1 after the PR is created |
+| `pr create` | **yes** | `--dry-run` (no `--yes`: callers print it as a ready-to-run line); an active PR for the same source → target is named and refused before any write (a failed lookup only warns: Azure's own create refuses the duplicate); description length and local images checked first; with `--attach-images` the images are uploaded after the create; a work-item link or an image upload that fails exits 1 after the PR is created |
 | `pr comment` | **yes** | `--dry-run`; also `--expect-head`, duplicate detection, anchor validation; a local image in the body is refused unless `--attach-images` |
 | `pr comment --batch` | **yes** | `--dry-run`; all-or-nothing validation; a local image is refused (no upload in a batch) |
 | `pr reply`, `pr edit-comment`, `pr set-desc` | **yes** | `--dry-run`; a local image in the body is refused unless `--attach-images`. `reply` and `edit-comment` refuse a thread that is not in the PR's own thread listing; `edit-comment --append` reads the comment from that listing |
@@ -254,8 +258,11 @@ effect the moment it is invoked.**
 
 `create-repo`, `build rerun`, `build queue`, `build cancel`, `wi create`, `wi create-task`, `wi create-tasks`, `wi add-link`, `wi relink`, `wi unlink`,
 `wi attach`, `wi detach`, `wi delete-comment`, `wi link-pr`, `pr attach`, `pr abandon`, `pr complete`, `pr vote`, `pr thread-status`, `pr close-thread`,
-`pr delete-thread` and `pr reply --batch` are the only commands that refuse to act without `--yes`, and on each of them `--dry-run` wins over `--yes`.
-Do not assume that convention elsewhere: a `--dry-run` command writes unless the flag is passed, and `raw` and `config` write at once.
+`pr delete-thread`, `pr reply --batch` and a writing `raw` are the only commands that refuse to act without `--yes`, and on each of them `--dry-run` wins over `--yes`.
+Do not assume that convention elsewhere: a `--dry-run` command writes unless the flag is passed, and `config` writes at once.
+Every command accepts `--yes`. With `AZURE_CONNECTOR_REQUIRE_YES=1` (or `"requireYes": true` in the config, §4.2) the `--dry-run`
+commands preview too unless `--yes` (`DRY_RUN_WRITES` in `index.js`): an autonomous caller that always passes `--yes` on purpose and
+turns strict mode on gets one convention for every write.
 
 ---
 
@@ -531,7 +538,7 @@ Flags are listed per command. `--json` always means "machine-readable on stdout"
 
 | Command | Notes |
 |---|---|
-| `raw <METHOD> <path\|url> [<json>\|@<file>] [--content-type <t>] [--out <file>]` | Any endpoint not yet wrapped. A `path` is appended to the org base; a full `https://` URL is used as-is. `api-version=7.1` is added unless already present. Body is inline JSON or `@file`. Shares auth, retry and profile selection with every other command. Content-Type is `application/json`, except a work item create or update (`POST …/_apis/wit/workitems/$Type` or `%24Type`, `PATCH …/_apis/wit/workitems/<id>`), which goes as `application/json-patch+json` — the only type Azure accepts there; `--content-type <t>` overrides either. JSON and text responses are printed; a binary one (`image/*`, `application/octet-stream`, zip, pdf, or no content-type with non-UTF-8 bytes) exits **1** with nothing on stdout, suggesting `--out` or `wi download`. `--out <file>` saves the bytes untouched through the binary path `wi download` uses (same retries, 401/203, `api-version`) and prints path, size and content-type only. **Writes if the method writes.** |
+| `raw <METHOD> <path\|url> [<json>\|@<file>] [--content-type <t>] [--out <file>]` | Any endpoint not yet wrapped. A `path` is appended to the org base; a full `https://` URL is used as-is. `api-version=7.1` is added unless already present. Body is inline JSON or `@file`. Shares auth, retry and profile selection with every other command. Content-Type is `application/json`, except a work item create or update (`POST …/_apis/wit/workitems/$Type` or `%24Type`, `PATCH …/_apis/wit/workitems/<id>`), which goes as `application/json-patch+json` — the only type Azure accepts there; `--content-type <t>` overrides either. JSON and text responses are printed; a binary one (`image/*`, `application/octet-stream`, zip, pdf, or no content-type with non-UTF-8 bytes) exits **1** with nothing on stdout, suggesting `--out` or `wi download`. `--out <file>` saves the bytes untouched through the binary path `wi download` uses (same retries, 401/203, `api-version`) and prints path, size and content-type only. GET/HEAD/OPTIONS and the read-only POSTs of §6 run at once; any other method previews unless `--yes` (`--dry-run` wins; `--json` gives the preview as JSON). **Writes only with `--yes` when the method writes.** |
 
 > From Git Bash (MSYS) a leading-slash path is rewritten to a Windows path before Node
 > sees it. `raw` strips the Git root (`EXEPATH`) back off; when it cannot, it exits **1**
@@ -553,7 +560,7 @@ Flags are listed per command. `--json` always means "machine-readable on stdout"
 |---|---|---|
 | `pr get <url\|id>` | `--project`, `--repo`, `--full`, `--json` | Always prints the linked work items as `Work items: #1, #2` or `(none)` — a PR with no work item is a finding, so the line is never omitted. `--full` adds reviewer votes and thread counts. `--json` emits the raw payload with `workItems` merged in (and `threads` under `--full`). Given a `pullrequestcreate` URL it switches to branch-compare mode. |
 | `pr list <repo-url>` | `--project`, `--repo`, `--status active\|completed\|abandoned\|all` (default `completed`), `--target <branch>`, `--top <n>` (50), `--since <YYYY-MM-DD>`, `--json` | `--since` filters client-side on closed-or-creation date. |
-| `pr create <repo-url\|pullrequestcreate-url>` | `--title` (**required**), `--source`, `--target` (**required**), `--desc`, `--desc-file`, `--body-file`, `--work-items <ids>`, `--draft`, `--attach-images`, `--dry-run` | Branches may come from a `pullrequestcreate` URL instead of flags. `--work-items` is a comma list of numeric ids (anything else is refused before the call), linked as ArtifactLink; a link that fails exits 1 after the PR is created, naming the `wi link-pr … --yes` that finishes it. **`--target` has no default** — the repo's default branch is deliberately not used as a fallback, and it is not always `main`. Description is capped at **4000 characters**, validated before the call (with images, counting the urls with the largest PR id). A local image needs `--attach-images`: every file is checked before the create, uploaded to the new PR after it, and the description rewritten with the urls; an upload that fails exits 1 naming the `pr set-desc … --attach-images` that finishes it (uploaded files are reused). `--dry-run` prints what would be created after those checks, with the upload plan. **Writes.** |
+| `pr create <repo-url\|pullrequestcreate-url>` | `--title` (**required**), `--source`, `--target` (**required**), `--desc`, `--desc-file`, `--body-file`, `--work-items <ids>`, `--draft`, `--attach-images`, `--dry-run` | Branches may come from a `pullrequestcreate` URL instead of flags. `--work-items` is a comma list of numeric ids (anything else is refused before the call), linked as ArtifactLink; a link that fails exits 1 after the PR is created, naming the `wi link-pr … --yes` that finishes it. **`--target` has no default** — the repo's default branch is deliberately not used as a fallback, and it is not always `main`. Description is capped at **4000 characters**, validated before the call (with images, counting the urls with the largest PR id). A local image needs `--attach-images`: every file is checked before the create, uploaded to the new PR after it, and the description rewritten with the urls; an upload that fails exits 1 naming the `pr set-desc … --attach-images` that finishes it (uploaded files are reused). Before anything is created, the active PRs from the same source to the same target are listed: one found is named with its url and nothing is created (Azure allows one; there is no override), and a lookup that fails only warns on stderr. `--dry-run` prints what would be created after those checks, with the upload plan, or that the create would be refused. **Writes** (with `AZURE_CONNECTOR_REQUIRE_YES` on, only with `--yes`). |
 | `pr diff <url\|id>` | `--project`, `--repo`, `--full` (alias `--content`), `--patch` (no-op; accepted by `pr diff` only, an unknown flag anywhere else) | Prints the changed-file list, then a unified diff per file. `--full` dumps each changed file's whole contents from the source branch instead. Line numbers in the diff are the right-hand ones `pr comment --line` expects. |
 | `pr comments <url\|id>` | `--project`, `--repo`, `--json` | Lists active threads with author, date, file location and content. Source of `<threadId>`. `--json` emits `[{id, status, filePath, line, publishedDate, comments: [{id, parentCommentId, author, publishedDate, commentType, content}]}]`; `author` is the display name — the e-mail Azure returns is not copied. Deleted threads/comments are left out; system threads stay. |
 | `pr comment <url\|id>` | `--body-file` (**required**), `--file`, `--line`, `--dry-run`, `--expect-head <sha>`, `--allow-duplicate`, `--no-validate`, `--attach-images`, `--batch <manifest>` | See §8.3–8.5. Markdown body. `--line` is a right-hand file line number. **Writes.** |
@@ -924,10 +931,9 @@ same numbers.
 
 ## 11. Operating rules for an autonomous caller
 
-1. **Check §6 before every call.** Most writes are not gated behind `--yes`, and most have
-   no `--dry-run`. Only `build rerun`, `build queue`, `build cancel`, `wi create`, `wi create-task`, `wi create-tasks`, `wi add-link`,
-   `wi relink`, `wi unlink`, `wi attach`, `wi detach`, `pr attach`, `pr complete`, `pr vote`, `pr thread-status` and
-   `pr reply --batch` refuse to act without confirmation.
+1. **Check §6 before every call.** Some writes need `--yes`; the others write unless you pass
+   `--dry-run`, and §6 lists which is which. To make every write wait for `--yes`, set
+   `AZURE_CONNECTOR_REQUIRE_YES=1` and pass `--yes` only when you mean to write.
 2. **Read the exit code, not the presence of stderr output.** Warnings, retries and notes
    all go to stderr on success.
 3. **Treat exit 2 as a question, not a failure.** Re-issue with `--field <ref>` or
@@ -963,7 +969,7 @@ same numbers.
 npm test      # or: node --test
 ```
 
-518 tests, Node's built-in `node:test`. **No Azure, no PAT.** Every test is pure except
+527 tests, Node's built-in `node:test`. **No Azure, no PAT.** Every test is pure except
 two kinds. The transport, comment (body format, HTML, images), `wi detach`, `pr attach`, `pr vote`, `pr set-desc`, PR thread,
 hierarchy/relink, form-placement, `raw` binary, `wi create --field` and hours-guard tests drive the lib or the CLI
 against a throwaway `127.0.0.1` server on an ephemeral port — the only way to assert that a
@@ -983,7 +989,7 @@ config or reach a real org.
 | `test/hierarchy.test.js` | The same-level hierarchy guard (levels from the backlog configuration, `bugsBehavior` on/off, `--team`, `--allow-same-level` without reads), `wi relink`/`wi unlink` (link picking, the pinned PATCH, a stale revision writing nothing) and the `raw` Content-Type, pure and through the CLI against a fake Azure: `wi create --parent`, `create-task`, `add-link`, `relink`, `unlink`, `raw PATCH`. |
 | `test/pr-vote.test.js` | `pr vote` (vote parsing, blockers for a closed PR and a moved head, preview writes nothing, `--yes` writes once and reads back, a vote Azure did not keep fails), `pr comments --json` (no author e-mail), and the `--json` guard on text-only commands. |
 | `test/pr-threads.test.js` | `pr thread-status` (status parsing, an invalid status makes no request, preview writes nothing, `--yes` writes once and reads back, a thread of another PR is refused, a status Azure did not keep fails), `pr reply --batch` (one invalid item posts nothing and every problem is listed, a moved head posts nothing, a failure mid-batch lists what landed, nothing is written without `--yes`), `pr edit-comment --append` (original text kept, `--comment`, missing comment and foreign thread refused), the foreign-thread refusal of `pr reply`, `pr edit-comment` and `pr close-thread`, `pr close-thread` previewing without `--yes` and reading back, `--dry-run` winning over `--yes`, against a fake Azure that, like the real one, does not check thread ownership. |
-| `test/write-gates.test.js` | `writeConfirmed` (`--dry-run` wins over `--yes`), `--patch` accepted by `pr diff` only, and the CLI against a fake Azure: `pr abandon` (preview, one PATCH read back, no-op when abandoned, completed refused, a write Azure did not keep fails), `wi delete-comment` (preview, own comment only, missing/deleted refused), `wi link-pr` (preview, existing link left alone), `create-repo` (preview, clean `--json`), `pr create --dry-run` and a failed work-item link exiting 1. |
+| `test/write-gates.test.js` | `writeConfirmed` (`--dry-run` wins over `--yes`), `--patch` accepted by `pr diff` only, and the CLI against a fake Azure: `pr abandon` (preview, one PATCH read back, no-op when abandoned, completed refused, a write Azure did not keep fails), `wi delete-comment` (preview, own comment only, missing/deleted refused), `wi link-pr` (preview, existing link left alone), `create-repo` (preview, clean `--json`), `pr create --dry-run`, a failed work-item link exiting 1, the active-PR lookup of `pr create` (named and refused, the dry-run says so, a failed lookup only warns), `rawIsRead` and the `raw` gate (preview, `--json` preview, `--dry-run` wins, `--yes` sends, WIQL runs at once), and strict mode (`parseRequireYes`, env and config key, the env winning, `pr create`/`pr set-desc` previewing until `--yes`). |
 | `test/pr-complete.test.js` | `pr complete` helpers: pending policies, the blockers (conflicts, draft, closed, moved head, bypass over a negative vote), the completion body pinned to the previewed head, auto-complete, and fitting the merge message under the 4000-character cap. |
 | `test/pr-set-desc-base.test.js` | `pr set-desc --base-file`: written when the live description matches, refused naming the first different line when it moved. |
 | `test/pr-set-desc-target.test.js` | `pr set-desc --target`: branch name parsing, retargeting, a missing branch refused before any write, `--dry-run`. |

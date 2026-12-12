@@ -5,13 +5,23 @@
 ## `raw` — Raw REST passthrough
 
 ```bash
-node index.js raw <METHOD> <path|url> [<json>|@<file>] [--content-type <t>] [--out <file>]
+node index.js raw <METHOD> <path|url> [<json>|@<file>] [--content-type <t>] [--out <file>] [--yes] [--dry-run] [--json]
 node index.js raw GET "/Platform/_apis/git/repositories"
-node index.js raw PATCH "/Platform/_apis/git/repositories/<repo>" '{"defaultBranch":"refs/heads/main"}'
+node index.js raw POST "/Platform/_apis/wit/wiql" '{"query":"SELECT [System.Id] FROM WorkItems"}'          # a read: runs at once
+node index.js raw PATCH "/Platform/_apis/git/repositories/<repo>" '{"defaultBranch":"refs/heads/main"}'        # preview
+node index.js raw PATCH "/Platform/_apis/git/repositories/<repo>" '{"defaultBranch":"refs/heads/main"}' --yes  # sends it
 node index.js raw GET "_apis/wit/attachments/<guid>?fileName=shot.png" --out ./shot.png   # binary: bytes to a file
 ```
 
 For any endpoint not yet wrapped. A `path` is appended to the org base (`https://dev.azure.com/<org>`); a full `https://` URL is used as-is. `api-version=7.1` is added unless the URL already has one. The body is inline JSON or `@file`. Auth, retry/backoff, and profile selection are shared with every other command.
+
+> **Writes wait for `--yes`.** GET, HEAD and OPTIONS run at once, and so do the POSTs that only
+> read: `/_apis/wit/wiql`, `/_apis/wit/workitemsbatch`, a repo's `commitsbatch`, `itemsbatch` and
+> `pullrequestquery`, and `/_apis/search/{code,workitem,wiki,package}searchresults` (the list is
+> `RAW_READ_POSTS` in `index.js`, matched on the url path). Any other method prints the method, url,
+> content type and the first lines of the body, sends nothing and exits 0; `--yes` sends it and
+> `--dry-run` wins over `--yes`. Under `--json` the preview is `{"dryRun":true,"method","url","contentType","body"}`;
+> a response is printed as Azure sent it, with or without `--json`.
 
 > **Binary responses.** JSON and text (`application/json`, `*+json`, `text/*`, XML) are printed.
 > Anything else — `image/*`, `application/octet-stream`, `application/zip`,

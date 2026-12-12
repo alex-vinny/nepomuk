@@ -358,7 +358,7 @@ test('wi unlink: removes the one link, refuses an absent one, and a stale revisi
 }));
 
 test('raw PATCH on a work item goes out as json-patch+json', withFake({}, async ({ cli, state }) => {
-  const res = await cli('raw', 'PATCH', 'P/_apis/wit/workitems/21', '[{"op":"add","path":"/fields/System.Title","value":"x"}]');
+  const res = await cli('raw', 'PATCH', 'P/_apis/wit/workitems/21', '[{"op":"add","path":"/fields/System.Title","value":"x"}]', '--yes');
   assert.strictEqual(res.status, 0, res.stderr);
   assert.strictEqual(state.writes[0].contentType, 'application/json-patch+json');
 }));

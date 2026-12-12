@@ -96,6 +96,9 @@ A PAT without token-management scope can't read its own expiry from the API, so 
 - A warning is printed to **stderr** on every run within `--pat-warn-days` (default 30) of expiry — and a louder one once it has expired. This never touches the network, so it adds no latency.
 - `pat check` validates the PAT over the network (see below).
 - Set `AZURE_PREFLIGHT=1` to network-validate the PAT before *every* command (off by default — a failed real call already reports auth errors clearly).
+- Set `AZURE_CONNECTOR_REQUIRE_YES=1` (or `"requireYes": true` in the config file or a profile) for strict mode: the
+  writes that otherwise run at once (`pr create`, comments, `set-desc`, field, state and hours changes) preview until
+  `--yes`. The env var wins over the config key. Every command accepts `--yes`, so a caller can pass it uniformly.
 
 When you rotate the PAT, record the new expiry so the warnings stay accurate:
 

@@ -254,6 +254,7 @@ function fakeAzure() {
       }
       const repoBody = { id: 'repo-guid', name: 'R', project: { id: 'proj-guid', name: 'P' } };
       if (req.method === 'GET' && url === '/acme/P/_apis/git/repositories/R') return json(200, repoBody);
+      if (req.method === 'GET' && url === '/acme/P/_apis/git/repositories/R/pullRequests') return json(200, { count: 0, value: [] });
       if (req.method === 'POST' && url === '/acme/P/_apis/git/repositories/R/pullRequests') {
         state.created.push(JSON.parse(body.toString('utf8')));
         return json(201, { pullRequestId: 7, repository: repoBody });
@@ -464,7 +465,8 @@ test('pr create (CLI): --dry-run shows the upload plan and the length with the u
   assert.match(res.stdout, /description: \d+ char\(s\) with the image urls/);
   assert.match(res.stdout, /upload {2}Evidencia-1\.png {2}3 bytes/);
   assert.match(res.stdout, /LGPD/);
-  assert.deepStrictEqual(state.requests, ['GET /acme/P/_apis/git/repositories/R'], 'only the repo ids are read');
+  assert.deepStrictEqual(state.requests, ['GET /acme/P/_apis/git/repositories/R', 'GET /acme/P/_apis/git/repositories/R/pullRequests'],
+    'only the repo ids and the active PRs of that branch pair are read');
 }));
 
 test('pr create (CLI): the 4000-char cap counts the image urls, and refuses before creating', () => withFake(async ({ cli, state, file }) => {

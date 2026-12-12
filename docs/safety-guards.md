@@ -13,7 +13,9 @@ override flags are in [AGENTS.md §8](../AGENTS.md#8-guards-that-can-refuse-a-wr
 |---|---|
 | **Unknown flags abort** | A misspelled flag exits 1 and nothing runs. Without it, a dropped `--yes` becomes a silent dry run and a misspelled guard flag is simply ignored. |
 | **`--json` only where it exists** | Asking a text-only command for JSON exits 1 instead of handing a parser text. |
-| **`--yes` on high-impact writes** | Merges, abandons, votes, thread status and closing, CI re-runs and cancels, attachments, links, new items, new repos, comment deletion and batch replies print a preview and stop until you add `--yes`; `--dry-run` wins over `--yes`. Comments, field edits, state and hours changes and new PRs take `--dry-run` instead. The full table: [AGENTS.md §6](../AGENTS.md#6-which-commands-write). |
+| **`--yes` on high-impact writes** | Merges, abandons, votes, thread status and closing, CI re-runs and cancels, attachments, links, new items, new repos, comment deletion, batch replies and any `raw` call that writes print a preview and stop until you add `--yes`; `--dry-run` wins over `--yes`. Comments, field edits, state and hours changes and new PRs take `--dry-run` instead. The full table: [AGENTS.md §6](../AGENTS.md#6-which-commands-write). |
+| **Strict mode** (opt-in) | With `AZURE_CONNECTOR_REQUIRE_YES=1` or `"requireYes": true` in the config, the `--dry-run` writes preview too until you add `--yes`, so every write follows one rule. Every command accepts `--yes`. |
+| **`raw` reads vs writes** | `raw` GET/HEAD/OPTIONS and the POSTs that only read (WIQL, work items by id, commit and item batches, PR queries, search) run at once; any other method previews until `--yes`. |
 
 ## Pull requests
 
@@ -24,6 +26,7 @@ override flags are in [AGENTS.md §8](../AGENTS.md#8-guards-that-can-refuse-a-wr
 | **Duplicate threads** (on by default) | A second thread on the same file:line is almost always a repeated finding: it stops and lists the existing ones. |
 | **Thread belongs to the PR** (always on) | Azure applies a reply, edit, status change or delete to whichever PR owns the thread id. `pr reply`, `edit-comment`, `close-thread`, `thread-status` and `delete-thread` refuse a thread missing from the PR's own listing. |
 | **Your own comments only** (`pr delete-thread`, `wi delete-comment`) | Deleting someone else's comment loses their text: only a comment the PAT's identity wrote is deleted. A failed `delete-thread` leaves the thread open. |
+| **One active PR per branch pair** (always on) | `pr create` lists the active PRs from the same source to the same target first and names the one it finds, with its url, before any upload or create. Azure would refuse the create anyway, later and less clearly. |
 | **All-or-nothing batches** | `pr comment --batch` and `pr reply --batch` validate every item before posting the first, so a review lands whole or not at all. |
 | **`pr complete` checks** | Refuses a draft, inactive or conflicting PR, pending policies without `--bypass`/`--auto`, and a bypass over a negative vote without `--force`. |
 
@@ -44,5 +47,5 @@ override flags are in [AGENTS.md §8](../AGENTS.md#8-guards-that-can-refuse-a-wr
 
 Most guards can be overridden with an explicit flag (`--force`, `--no-validate`,
 `--allow-duplicate`, `--no-preflight`, `--allow-same-level`, `--allow-hidden`). An override is
-always a deliberate choice, never what a typo produces. The thread check and the own-comment
-rule of `pr delete-thread` and `wi delete-comment` have no override.
+always a deliberate choice, never what a typo produces. The thread check, the own-comment
+rule of `pr delete-thread` and `wi delete-comment`, and the one-active-PR check of `pr create` have no override.

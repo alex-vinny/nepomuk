@@ -55,10 +55,10 @@ test('summarizeCommentThreads: drops deleted threads and comments, keeps file:li
 });
 
 test('supportsJson: commands that emit JSON pass, text-only ones do not', () => {
-  for (const [g, s] of [['pr', 'get'], ['pr', 'comments'], ['wi', 'updates'], ['build', 'last'], ['sprints', 'Board'], ['create-repo', 'x']]) {
+  for (const [g, s] of [['pr', 'get'], ['pr', 'comments'], ['wi', 'updates'], ['build', 'last'], ['sprints', 'Board'], ['create-repo', 'x'], ['raw', 'POST']]) {
     assert.ok(supportsJson(g, s), `${g} ${s}`);
   }
-  for (const [g, s] of [['pr', 'diff'], ['pr', 'vote'], ['wi', 'comments'], ['whoami', undefined], ['raw', 'GET'], ['pr', undefined]]) {
+  for (const [g, s] of [['pr', 'diff'], ['pr', 'vote'], ['wi', 'comments'], ['whoami', undefined], ['pr', undefined]]) {
     assert.ok(!supportsJson(g, s), `${g} ${s}`);
   }
 });
