@@ -235,7 +235,7 @@ test('attachToPullRequest: an upload that errors but landed (same name and hash)
 // run can never read a real config or reach a real org.
 
 function fakeAzure() {
-  const state = { attachments: [], requests: [], posts: [], comments: [], patches: [], prStatus: 'active', prError: null };
+  const state = { attachments: [], requests: [], posts: [], comments: [], patches: [], created: [], prStatus: 'active', prError: null, failUpload: false };
   const handler = (req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
@@ -252,7 +252,14 @@ function fakeAzure() {
       if (req.method === 'GET' && url === '/acme/P/_apis/git/repositories/R/pullRequests/7/attachments') {
         return json(200, { count: state.attachments.length, value: state.attachments });
       }
+      const repoBody = { id: 'repo-guid', name: 'R', project: { id: 'proj-guid', name: 'P' } };
+      if (req.method === 'GET' && url === '/acme/P/_apis/git/repositories/R') return json(200, repoBody);
+      if (req.method === 'POST' && url === '/acme/P/_apis/git/repositories/R/pullRequests') {
+        state.created.push(JSON.parse(body.toString('utf8')));
+        return json(201, { pullRequestId: 7, repository: repoBody });
+      }
       const up = url.match(/^\/acme\/proj-guid\/_apis\/git\/repositories\/repo-guid\/pullRequests\/7\/attachments\/(.+)$/);
+      if (req.method === 'POST' && up && state.failUpload) return json(500, { message: 'fake: upload failed' });
       if (req.method === 'POST' && up) {
         const a = { id: state.attachments.length + 1, displayName: up[1], contentHash: crypto.createHash('sha1').update(body).digest('hex').toUpperCase(),
           url: `${state.base}/acme/proj-guid/_apis/git/repositories/repo-guid/pullRequests/7/attachments/${up[1]}`,
@@ -424,6 +431,74 @@ test('pr set-desc (CLI): --attach-images uploads, then writes the description wi
   assert.strictEqual(res.status, 0, res.stderr);
   assert.strictEqual(state.posts.length, 1);
   assert.ok(state.patches[0].description.includes(`![a](${state.attachments[0].url})`));
+}));
+
+const REPO_URL = 'https://dev.azure.com/acme/P/_git/R';
+const create = (cli, ...extra) => cli('pr', 'create', REPO_URL, '--source', 'feature/w', '--target', 'main', '--title', 'feat: w', ...extra);
+
+test('pr create (CLI): a local image without --attach-images is refused, and nothing is created', () => withFake(async ({ cli, state, file }) => {
+  file('a.png', 'png');
+  const res = await create(cli, '--body-file', file('desc.md', '![a](./a.png)\n'));
+  assert.strictEqual(res.status, 1);
+  assert.match(res.stderr, /1 local image\(s\) \(\.\/a\.png\).*--attach-images.*Nothing was created/s);
+  assert.deepStrictEqual(state.requests, []);
+}));
+
+test('pr create (CLI): --attach-images checks every file before any request', () => withFake(async ({ cli, state, file }) => {
+  file('a.png', 'png');
+  const missing = await create(cli, '--body-file', file('desc.md', '![a](./a.png) ![b](./b.png)\n'), '--attach-images');
+  assert.strictEqual(missing.status, 1);
+  assert.match(missing.stderr, /Image "\.\/b\.png" not found.*Nothing was created/s);
+  file('run.ps1', 'x');
+  const script = await create(cli, '--body-file', file('desc2.md', '![s](./run.ps1)\n'), '--attach-images');
+  assert.strictEqual(script.status, 1);
+  assert.match(script.stderr, /not an image this tool uploads.*Nothing was created/s);
+  assert.deepStrictEqual(state.requests, []);
+}));
+
+test('pr create (CLI): --dry-run shows the upload plan and the length with the urls, and creates nothing', () => withFake(async ({ cli, state, file }) => {
+  file('Evidência 1.png', 'png');
+  const res = await create(cli, '--body-file', file('desc.md', '## Evidência\n\n![a](<./Evidência 1.png>)\n'), '--attach-images', '--dry-run');
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.match(res.stdout, /DRY RUN — nothing was created/);
+  assert.match(res.stdout, /description: \d+ char\(s\) with the image urls/);
+  assert.match(res.stdout, /upload {2}Evidencia-1\.png {2}3 bytes/);
+  assert.match(res.stdout, /LGPD/);
+  assert.deepStrictEqual(state.requests, ['GET /acme/P/_apis/git/repositories/R'], 'only the repo ids are read');
+}));
+
+test('pr create (CLI): the 4000-char cap counts the image urls, and refuses before creating', () => withFake(async ({ cli, state, file }) => {
+  file('a.png', 'png');
+  const res = await create(cli, '--body-file', file('desc.md', `${'x'.repeat(3900)}\n![a](./a.png)\n`), '--attach-images');
+  assert.strictEqual(res.status, 1);
+  assert.match(res.stderr, /once the image urls are in.*Nothing was created/s);
+  assert.strictEqual(state.created.length, 0);
+  assert.strictEqual(state.posts.length, 0);
+}));
+
+test('pr create (CLI): --attach-images creates, uploads each file once, and writes the description with the url', () => withFake(async ({ cli, state, file }) => {
+  file('a.png', 'png');
+  const res = await create(cli, '--body-file', file('desc.md', '![um](./a.png) e ![dois](./a.png)\n\n```\n![exemplo](./x.png)\n```\n'), '--attach-images');
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.match(res.stdout, /PR created: #7/);
+  assert.match(res.stdout, /Attached 1 image\(s\) and linked them in the description/);
+  assert.strictEqual(state.created.length, 1);
+  assert.strictEqual(state.posts.length, 1, 'the same file twice is one upload');
+  const url = state.attachments[0].url;
+  const written = state.patches[0].description;
+  assert.ok(written.includes(`![um](${url}) e ![dois](${url})`), written);
+  assert.ok(written.includes('![exemplo](./x.png)'), 'a fenced example is not touched');
+}));
+
+test('pr create (CLI): an upload that fails exits 1 after the PR is created, naming the set-desc that finishes it', () => withFake(async ({ cli, state, file }) => {
+  state.failUpload = true;
+  file('a.png', 'png');
+  const desc = file('desc.md', '![a](./a.png)\n');
+  const res = await create(cli, '--body-file', desc, '--attach-images');
+  assert.strictEqual(res.status, 1);
+  assert.match(res.stdout, /PR created: #7/);
+  assert.ok(res.stderr.includes(`PR #7 was created, but the images are not in the description. Finish with \`pr set-desc 7 --body-file ${desc} --attach-images\``), res.stderr);
+  assert.strictEqual(state.patches.length, 0);
 }));
 
 // ── strict flags ─────────────────────────────────────────────────────────────

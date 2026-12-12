@@ -217,7 +217,7 @@ effect the moment it is invoked.**
 | `create-repo` | **yes** | **requires `--yes`**; previews otherwise (under `--json` the preview is `{"dryRun":true,…}`) |
 | `sprints`, `repo list\|get\|refs` | no | — |
 | `pr get\|list\|diff\|comments\|timeline\|link\|attachments` | no | — |
-| `pr create` | **yes** | `--dry-run` (no `--yes`: callers print it as a ready-to-run line); description length and local images checked first; a work-item link that fails exits 1 after the PR is created |
+| `pr create` | **yes** | `--dry-run` (no `--yes`: callers print it as a ready-to-run line); description length and local images checked first; with `--attach-images` the images are uploaded after the create; a work-item link or an image upload that fails exits 1 after the PR is created |
 | `pr comment` | **yes** | `--dry-run`; also `--expect-head`, duplicate detection, anchor validation; a local image in the body is refused unless `--attach-images` |
 | `pr comment --batch` | **yes** | `--dry-run`; all-or-nothing validation; a local image is refused (no upload in a batch) |
 | `pr reply`, `pr edit-comment`, `pr set-desc` | **yes** | `--dry-run`; a local image in the body is refused unless `--attach-images`. `reply` and `edit-comment` refuse a thread that is not in the PR's own thread listing; `edit-comment --append` reads the comment from that listing |
@@ -553,7 +553,7 @@ Flags are listed per command. `--json` always means "machine-readable on stdout"
 |---|---|---|
 | `pr get <url\|id>` | `--project`, `--repo`, `--full`, `--json` | Always prints the linked work items as `Work items: #1, #2` or `(none)` — a PR with no work item is a finding, so the line is never omitted. `--full` adds reviewer votes and thread counts. `--json` emits the raw payload with `workItems` merged in (and `threads` under `--full`). Given a `pullrequestcreate` URL it switches to branch-compare mode. |
 | `pr list <repo-url>` | `--project`, `--repo`, `--status active\|completed\|abandoned\|all` (default `completed`), `--target <branch>`, `--top <n>` (50), `--since <YYYY-MM-DD>`, `--json` | `--since` filters client-side on closed-or-creation date. |
-| `pr create <repo-url\|pullrequestcreate-url>` | `--title` (**required**), `--source`, `--target` (**required**), `--desc`, `--desc-file`, `--body-file`, `--work-items <ids>`, `--draft`, `--dry-run` | Branches may come from a `pullrequestcreate` URL instead of flags. `--work-items` is a comma list of numeric ids (anything else is refused before the call), linked as ArtifactLink; a link that fails exits 1 after the PR is created, naming the `wi link-pr … --yes` that finishes it. **`--target` has no default** — the repo's default branch is deliberately not used as a fallback, and it is not always `main`. Description is capped at **4000 characters**, validated before the call. `--dry-run` prints what would be created after those checks. **Writes.** |
+| `pr create <repo-url\|pullrequestcreate-url>` | `--title` (**required**), `--source`, `--target` (**required**), `--desc`, `--desc-file`, `--body-file`, `--work-items <ids>`, `--draft`, `--attach-images`, `--dry-run` | Branches may come from a `pullrequestcreate` URL instead of flags. `--work-items` is a comma list of numeric ids (anything else is refused before the call), linked as ArtifactLink; a link that fails exits 1 after the PR is created, naming the `wi link-pr … --yes` that finishes it. **`--target` has no default** — the repo's default branch is deliberately not used as a fallback, and it is not always `main`. Description is capped at **4000 characters**, validated before the call (with images, counting the urls with the largest PR id). A local image needs `--attach-images`: every file is checked before the create, uploaded to the new PR after it, and the description rewritten with the urls; an upload that fails exits 1 naming the `pr set-desc … --attach-images` that finishes it (uploaded files are reused). `--dry-run` prints what would be created after those checks, with the upload plan. **Writes.** |
 | `pr diff <url\|id>` | `--project`, `--repo`, `--full` (alias `--content`), `--patch` (no-op; accepted by `pr diff` only, an unknown flag anywhere else) | Prints the changed-file list, then a unified diff per file. `--full` dumps each changed file's whole contents from the source branch instead. Line numbers in the diff are the right-hand ones `pr comment --line` expects. |
 | `pr comments <url\|id>` | `--project`, `--repo`, `--json` | Lists active threads with author, date, file location and content. Source of `<threadId>`. `--json` emits `[{id, status, filePath, line, publishedDate, comments: [{id, parentCommentId, author, publishedDate, commentType, content}]}]`; `author` is the display name — the e-mail Azure returns is not copied. Deleted threads/comments are left out; system threads stay. |
 | `pr comment <url\|id>` | `--body-file` (**required**), `--file`, `--line`, `--dry-run`, `--expect-head <sha>`, `--allow-duplicate`, `--no-validate`, `--attach-images`, `--batch <manifest>` | See §8.3–8.5. Markdown body. `--line` is a right-hand file line number. **Writes.** |
@@ -714,14 +714,16 @@ pr set-desc <pr> --body-file d.md --attach-images --dry-run        # shows the f
 - **The preview carries a privacy note**: a screenshot of HML/PROD often shows a
   customer's name or CPF, and a PR attachment stays after the PR is completed.
 
-`--attach-images` on `pr comment`, `reply`, `edit-comment` and `set-desc` finds
+`--attach-images` on `pr create`, `comment`, `reply`, `edit-comment` and `set-desc` finds
 `![alt](<local path>)` in the body (relative to the body file; spaces, `<…>`, `%20` and a
 title are understood; urls and code blocks are left alone), checks **every** file before
 the first upload, uploads each distinct file once and posts the body with the urls.
 **Without the flag a body with a local image is refused**: posted as is, it would carry a
-link Azure cannot follow, silently. `pr create` and `pr comment --batch` refuse local
-images (the PR must exist; a batch is all-or-nothing). If the post fails after the
-uploads, the images stay on the PR and the same command can be re-run.
+link Azure cannot follow, silently. `pr create` checks the files before the create and
+uploads them after it (the PR must exist first); if that step fails, the PR is there and
+`pr set-desc <id> --body-file <path> --attach-images` finishes it. `pr comment --batch` refuses
+local images (a batch is all-or-nothing). If the post fails after the uploads, the images stay
+on the PR and the same command can be re-run.
 
 #### `wi attach` — putting a file on the item
 
@@ -961,7 +963,7 @@ same numbers.
 npm test      # or: node --test
 ```
 
-512 tests, Node's built-in `node:test`. **No Azure, no PAT.** Every test is pure except
+518 tests, Node's built-in `node:test`. **No Azure, no PAT.** Every test is pure except
 two kinds. The transport, comment (body format, HTML, images), `wi detach`, `pr attach`, `pr vote`, `pr set-desc`, PR thread,
 hierarchy/relink, form-placement, `raw` binary, `wi create --field` and hours-guard tests drive the lib or the CLI
 against a throwaway `127.0.0.1` server on an ephemeral port — the only way to assert that a
@@ -976,7 +978,7 @@ config or reach a real org.
 | `test/wi-create-field.test.js` | `wi create --field / --body-field` and `create-task --field`: the parser (repetition, `=` in the value, bad refs, duplicates), the picklist match, the structured `TF401320` parse from a fixture shaped like Azure's `RuleValidationException` (`test/fixtures/tf401320-create.json`, generic field names) and its scrape fallback, and the CLI end to end against a fake Azure: full preview with nothing written, a missing required field named in the preview, a value outside the picklist refused before the rules run, a field the type lacks, `--yes` writing one POST with the list spelling, the same explanation on a refused create, the personal-data check, and the single-`--field` commands refusing a list. |
 | `test/wi-hours-preflight.test.js` | The hours guard of `wi complete` and `wi set-estimate` (§8.10): `checkHoursFields`, and the CLI against a fake Azure — a type without `CompletedWork`/`OriginalEstimate` refused with the child-Task route and no PATCH (dry run included), a type without `RemainingWork` getting the other field only, a normal type preflighted without `--state` and sending the hours PATCH, a rule rejection without `--state`, an unreadable field listing, and `--no-preflight` reading nothing. |
 | `test/analytics.test.js` | The measurement helpers behind `wi updates`, `wi relations`, `sprints`, `pr timeline` and `repo`. |
-| `test/pr-attach.test.js` | `pr attach` and `--attach-images`: name cleaning, the reuse/refuse rule by SHA-1, url forms, error explanations, local-image detection (spaces, `<…>`, `%20`, titles, code left alone), `noRetryStatus` in `request()`, the recovered-after-error upload, and the CLI end to end against a fake Azure on an ephemeral port (preview, upload, re-run, clash, refused names, wrong project, no author e-mail, the 4000-char cap counted with urls). |
+| `test/pr-attach.test.js` | `pr attach` and `--attach-images`: name cleaning, the reuse/refuse rule by SHA-1, url forms, error explanations, local-image detection (spaces, `<…>`, `%20`, titles, code left alone), `noRetryStatus` in `request()`, the recovered-after-error upload, and the CLI end to end against a fake Azure on an ephemeral port (preview, upload, re-run, clash, refused names, wrong project, no author e-mail, the 4000-char cap counted with urls), and `pr create --attach-images` (refused without the flag, files checked before any request, dry-run plan, cap before the create, one upload per file, an upload failure naming the `pr set-desc` that finishes it). |
 | `test/guardrails.test.js` | Duplicate detection, head-movement detection, project-from-Area-path, the canonical link lines, and the field-write verifier: the 8192-character history-cut signature, the configured generated-block markers and where they are loaded from, and personal-data-shaped text reported by kind and count. |
 | `test/hierarchy.test.js` | The same-level hierarchy guard (levels from the backlog configuration, `bugsBehavior` on/off, `--team`, `--allow-same-level` without reads), `wi relink`/`wi unlink` (link picking, the pinned PATCH, a stale revision writing nothing) and the `raw` Content-Type, pure and through the CLI against a fake Azure: `wi create --parent`, `create-task`, `add-link`, `relink`, `unlink`, `raw PATCH`. |
 | `test/pr-vote.test.js` | `pr vote` (vote parsing, blockers for a closed PR and a moved head, preview writes nothing, `--yes` writes once and reads back, a vote Azure did not keep fails), `pr comments --json` (no author e-mail), and the `--json` guard on text-only commands. |

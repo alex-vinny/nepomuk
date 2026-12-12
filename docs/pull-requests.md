@@ -45,6 +45,12 @@ node index.js pr create "<repo-url>" --source my-branch --target main --title ".
 > The description can come from `--desc "<text>"`, `--desc-file <path>`, or `--body-file <path>`
 > (the latter is an alias so the same flag works as in `pr comment`/`pr set-desc`). The
 > **4000-character** limit is enforced before the call.
+>
+> A description with local images (`![alt](./shot.png)`) needs `--attach-images`: every file is
+> checked before the PR is created, then uploaded to the new PR, and the description is
+> rewritten with the urls (the 4000-character limit counts them). `--dry-run` shows the plan. If an
+> upload fails, the PR exists, the command exits 1, and the error names the
+> `pr set-desc <id> --body-file <path> --attach-images` that finishes it.
 
 Accepts a repo URL (`.../_git/{repo}`) or a `pullrequestcreate` URL. `--source`/`--target`
 take a bare branch or a full `refs/heads/...` ref; if omitted, they are read from a
@@ -330,8 +336,8 @@ A PR attachment is addressed by its **file name**, so:
 - the url printed is the GUID form Azure returns. That is the form the PR UI itself writes
   when you paste a screenshot, and it renders — unlike a work-item comment (see `wi attach`).
 
-`--attach-images` works on `pr comment`, `pr reply`, `pr edit-comment` and `pr set-desc`.
-Every image is checked before the first upload, and `set-desc` counts the 4000-character
+`--attach-images` works on `pr create`, `pr comment`, `pr reply`, `pr edit-comment` and `pr set-desc`.
+Every image is checked before the first upload, and `create`/`set-desc` count the 4000-character
 limit with the urls in. **Without the flag, a body that points at a local image is refused**:
 Azure cannot reach a file on your machine, and the post would show a broken image.
 Executables and scripts are never uploaded. Screenshots often show customer data: the
