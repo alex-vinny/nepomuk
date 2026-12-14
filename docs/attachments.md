@@ -72,6 +72,9 @@ node index.js wi detach <wi-url|id> "report.html"
 # Remove it, by exact name or by the 1-based index of `wi attachments`
 node index.js wi detach 66360 "report.html" --yes
 node index.js wi detach 66360 3 --yes
+
+# Remove it and delete the file for good (a file that should never have been published)
+node index.js wi detach 66360 "report.zip" --purge --yes
 ```
 
 The usual reason is replacing a stale file: `wi detach` the old one, then `wi attach` the
@@ -80,9 +83,14 @@ the attachment, its comment and url, and the revision the item was read at.
 
 What it does and does not do:
 
-- **Only the link goes.** The file stays in the item's history and is still served at its
-  url. Removing an attachment does not retract something that should never have been
-  published.
+- **Only the link goes, unless `--purge`.** Without it the file stays in the item's history
+  and is still served at its url, so removing the link does not retract something that
+  should never have been published (personal data in a screenshot, say). `--purge` then
+  deletes the file itself (`DELETE .../_apis/wit/attachments/<id>`, only on the
+  `7.2-preview.4` route) and reads it back: the command succeeds only when the url answers
+  404. Measured on 14/12/2026 (WI 72973): the delete answered 200 with the affected work
+  items and the url went from 200 to 404. A failure after the link is gone says so: the
+  link was removed, the file was not.
 - **The selector is required**, even when the item has one attachment, and two
   attachments with the same name are refused by name — pass the index instead.
 - **The removal is pinned to the revision it was read at.** Azure removes relations by

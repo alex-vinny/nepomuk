@@ -148,6 +148,7 @@ const KNOWN_FLAGS = new Set([
 // never be silently ignored by another command.
 const COMMAND_FLAGS = {
   'pr diff': ['patch'],
+  'wi detach': ['purge'],
 };
 
 /** Pure: the flags `<group> [sub]` accepts. */
@@ -3522,6 +3523,7 @@ async function cmdWiDetach(rawUrl, selector, flags, config) {
     url: found.attachment.url,
     referencedByFields: referencedBy,
     attachmentsAfter: total - 1,
+    purge: !!flags.purge,
   };
 
   // With --yes there is no preview to read, so the warning has to reach stderr.
@@ -3542,13 +3544,34 @@ async function cmdWiDetach(rawUrl, selector, flags, config) {
     config, org: p.org, id: p.id, rev: item.rev, relationIndex: found.relationIndex,
   });
 
+  // --purge: the link alone leaves the file served at its url (and in the history), which
+  // does not retract a file that should never have been published (personal data, say).
+  let purged = null;
+  if (flags.purge) {
+    try {
+      purged = await wi.purgeAttachment({
+        config, org: p.org, project: (item.fields || {})['System.TeamProject'], url: found.attachment.url,
+      });
+    } catch (err) {
+      die(`Removed "${found.attachment.name}" from #${p.id} (rev ${result.rev}), but the file was NOT deleted `
+        + `and is still served at its url:\n${err.message}`);
+    }
+    if (purged.served) {
+      die(`Removed "${found.attachment.name}" from #${p.id} (rev ${result.rev}); Azure accepted the delete, `
+        + 'but the file is still served at its url.');
+    }
+  }
+
   if (flags.json) {
-    console.log(JSON.stringify({ ...preview, rev: result.rev, attachmentsAfter: result.remaining }, null, 2));
+    console.log(JSON.stringify({ ...preview, rev: result.rev, attachmentsAfter: result.remaining,
+      purged: purged ? !purged.served : false }, null, 2));
     return;
   }
   const left = result.remaining === null ? '' : ` ${result.remaining} attachment(s) left.`;
   console.log(`Removed "${found.attachment.name}" from #${p.id} (rev ${result.rev}).${left}`);
-  console.log('The file itself stays in the item\'s history.');
+  console.log(purged
+    ? 'The file was deleted for good: its url no longer serves it, history included.'
+    : 'The file itself stays in the item\'s history and at its url (--purge deletes it).');
 }
 
 async function cmdWiDownload(rawUrl, selector, flags, config) {
@@ -4455,7 +4478,7 @@ Usage:
   azure-connector wi attachments <wi-url>
   azure-connector wi attach      <wi-url> <file> [--name <n>] [--comment "<text>"] [--allow-duplicate] [--yes] [--json]
                                    # upload a local file and link it; DRY RUN unless --yes. --name renames it on the item; a name already on the item is refused (Azure would keep both)
-  azure-connector wi detach      <wi-url> <index|name> [--yes] [--json]
+  azure-connector wi detach      <wi-url> <index|name> [--purge] [--yes] [--json]
                                    # remove an attachment from the item; DRY RUN unless --yes. The file stays in the item's history
   azure-connector wi download    <wi-url> [<index|name>] [--out <dir>]
   azure-connector wi updates     <wi-url> [--field <ref>] [--all-fields] [--time-in-state] [--entered "<State>"] [--json]   # alias: wi history

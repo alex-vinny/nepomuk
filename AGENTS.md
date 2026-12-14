@@ -247,7 +247,7 @@ effect the moment it is invoked.**
 | `wi create-task`, `wi create-tasks` | **yes** | **requires `--yes`**; previews otherwise (`create-tasks` validates the whole plan first). Hierarchy guard on the parent; render, personal-data and picklist checks as `wi create` |
 | `wi create` | **yes** | **requires `--yes`**; previews otherwise. Before the preview: render guard and personal-data check on every field, picklist check of each `--field` (`--no-validate` skips), and Azure's rules on the exact patch with `validateOnly=true` (creates nothing; `--no-preflight` skips). Hierarchy guard on `--parent`. `--force` overrides the content checks |
 | `wi attach` | **yes** | **requires `--yes`**; previews otherwise |
-| `wi detach` | **yes** | **requires `--yes`**; previews otherwise, and the PATCH is pinned to the revision it was read at |
+| `wi detach` | **yes** | **requires `--yes`**; previews otherwise, and the PATCH is pinned to the revision it was read at; `--purge` also deletes the file for good (read back, must 404) |
 | `wiki list\|pages\|get` | no | — |
 | `build list\|last` | no | — |
 | `build rerun` | **yes — triggers CI** | **requires `--yes`**; previews otherwise |

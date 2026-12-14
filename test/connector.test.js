@@ -15,7 +15,7 @@ const { normalizeBranchRef, buildRerunPayload, summarizeBuild } = require('../li
 const {
   markdownToHtml, markdownToFieldHtml, assertRenderableFieldValue,
   attachmentUploadUrl, attachmentRelation, checkAttachment, attachFile, ATTACHMENT_MAX_BYTES,
-  listAttachmentsFromRelations, findAttachmentRelation, fieldsReferencingAttachment, detachOps, detachAttachment,
+  listAttachmentsFromRelations, findAttachmentRelation, fieldsReferencingAttachment, detachOps, detachAttachment, purgeAttachment,
   commentFingerprint, assertCommentLength, COMMENT_MAX_CHARS, embedLocalImages, attachmentEmbedUrl,
   addComment, editComment,
 } = require('../lib/workitem');
@@ -1249,4 +1249,31 @@ test('wi create: missing --type or --title fails before anything else', () => {
   const noTitle = runCli(() => ['wi', 'create', '--project', 'Platform', '--type', 'Bug']);
   assert.equal(noTitle.status, 1);
   assert.match(noTitle.stderr, /Missing --title/);
+});
+
+test('purgeAttachment: DELETE on the 7.2-preview project route, then a read-back that must 404', async () => {
+  const seen = [];
+  let served = false;
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      seen.push(`${req.method} ${req.url}`);
+      if (req.method === 'DELETE') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}'); return; }
+      res.writeHead(served ? 200 : 404, { 'Content-Type': 'application/octet-stream' });
+      res.end(served ? 'PK' : '');
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const config = { org: 'acme', baseUrl: `http://127.0.0.1:${server.address().port}`, pat: 'x' };
+  try {
+    const out = await purgeAttachment({ config, project: 'My Proj', url: `${BLOB_A}?fileName=x.zip` });
+    assert.deepStrictEqual(out, { id: 'a87a1407-7bb9-4784-9833-9135ddb42033', served: false });
+    assert.match(seen[0], /^DELETE \/acme\/My%20Proj\/_apis\/wit\/attachments\/a87a1407-[^?]+\?api-version=7\.2-preview\.4$/);
+    assert.match(seen[1], /^GET \/acme\/My%20Proj\/_apis\/wit\/attachments\/a87a1407-/);
+    served = true;
+    assert.strictEqual((await purgeAttachment({ config, project: 'My Proj', url: BLOB_A })).served, true);
+    await assert.rejects(() => purgeAttachment({ config, project: 'My Proj', url: 'https://x/not-a-blob' }), /Not an attachment url/);
+  } finally {
+    server.close();
+  }
 });
