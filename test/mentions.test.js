@@ -86,3 +86,11 @@ test('resolveMentions: inactive identities are ignored; same person twice is men
   });
   assert.deepStrictEqual(res.map((m) => m.id), [ID_A]);
 });
+
+test('resolveMentions: the display name prefers customDisplayName (a guest\'s providerDisplayName is the email)', async () => {
+  const res = await resolveMentions(['pablo@example.com'], {
+    fetchFields: async () => fields,
+    searchIdentities: async () => [{ id: ID_B, providerDisplayName: 'pablo@example.com', customDisplayName: 'Pablo S', isActive: true }],
+  });
+  assert.strictEqual(res[0].displayName, 'Pablo S');
+});
