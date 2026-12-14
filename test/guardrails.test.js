@@ -295,6 +295,17 @@ test('verifyFieldWrite: a history-cut --against baseline skips fact-loss instead
   assert.strictEqual(v.ok, false);
 });
 
+test('verifyFieldWrite: markup the live value already has is not blamed on the draft; markup the draft adds still is', () => {
+  const before = '<p>Request.</p><p><img src="a.png" style="max-width:100%;"></p>';
+  const kept = verifyFieldWrite({ before, after: '<p><strong>Note on top.</strong></p>' + before });
+  assert.deepStrictEqual(kept.forbidden, []);
+  assert.strictEqual(kept.ok, true);
+  const added = verifyFieldWrite({ before, after: '<p style="color:red">Note.</p>' + before });
+  assert.deepStrictEqual(added.forbidden.map((f) => f.name), ['inline style attribute']);
+  const fresh = verifyFieldWrite({ before: '', after: '<p style="color:red">x</p>' });
+  assert.deepStrictEqual(fresh.forbidden.map((f) => f.name), ['inline style attribute']);
+});
+
 // ── generated block ──────────────────────────────────────────────────────────
 const BLOCK = { name: 'triage', start: '[triage-bot] generated block start', end: '[triage-bot] generated block end' };
 const BLOCKS = [BLOCK];
