@@ -106,7 +106,7 @@ function fakeAzure({ rejectCreate = false } = {}) {
           : json(res, 404, { message: 'TF51535: Cannot find field.' });
       }
       if (req.method === 'GET' && (m = /^\/acme(?:\/P)?\/_apis\/wit\/workItems\/(\d+)$/i.exec(url))) {
-        return json(res, 200, { id: Number(m[1]), fields: { 'System.WorkItemType': 'Product Backlog Item', 'System.TeamProject': 'P', 'System.Title': 'parent', 'System.AreaPath': 'P', 'System.IterationPath': 'P' } });
+        return json(res, 200, { id: Number(m[1]), fields: { 'System.WorkItemType': 'Product Backlog Item', 'System.TeamProject': 'P', 'System.Title': 'parent', 'System.AreaPath': 'P', 'System.IterationPath': 'P', 'System.AssignedTo': { uniqueName: 'dono@example.com' } } });
       }
       if (req.method === 'POST' && (m = /^\/acme\/P\/_apis\/wit\/workitems\/\$(.+)$/i.exec(url))) {
         const type = decodeURIComponent(m[1]);
@@ -268,4 +268,25 @@ test('wi create-task --field: the extra field is checked against the Task pickli
   assert.strictEqual(bad.status, 1);
   assert.match(bad.stderr, /accepts: "Reports", "Billing"/);
   assert.strictEqual(state.writes.length, 0);
+}));
+
+test('wi create-task --area/--iteration/--unassigned: the Task goes where the flags say, with nobody on it', withFake({}, async ({ cli, state }) => {
+  const prev = await cli('wi', 'create-task', '12', 'T', '--allow-same-level', '--area', 'P\\Squad', '--iteration', 'P\\Sprint 2', '--unassigned');
+  assert.strictEqual(prev.status, 0, prev.stderr);
+  assert.match(prev.stdout, /· Development · \(nobody\)/);
+  assert.match(prev.stdout, /area {7}: P\\Squad/);
+  assert.match(prev.stdout, /iteration {2}: P\\Sprint 2/);
+  assert.strictEqual(state.writes.length, 0);
+  const r = await cli('wi', 'create-task', '12', 'T', '--allow-same-level', '--area', 'P\\Squad', '--iteration', 'P\\Sprint 2', '--unassigned', '--yes');
+  assert.strictEqual(r.status, 0, r.stderr);
+  const byPath = Object.fromEntries(state.writes[0].ops.map((o) => [o.path, o.value]));
+  assert.strictEqual(byPath['/fields/System.AreaPath'], 'P\\Squad');
+  assert.strictEqual(byPath['/fields/System.IterationPath'], 'P\\Sprint 2');
+  assert.ok(!('/fields/System.AssignedTo' in byPath));
+  const both = await cli('wi', 'create-task', '12', 'T', '--allow-same-level', '--unassigned', '--assignee', 'x@example.com');
+  assert.strictEqual(both.status, 1);
+  assert.match(both.stderr, /contradict/);
+  const bare = await cli('wi', 'create-task', '12', 'T', '--allow-same-level', '--area');
+  assert.strictEqual(bare.status, 1);
+  assert.match(bare.stderr, /--area needs a value/);
 }));

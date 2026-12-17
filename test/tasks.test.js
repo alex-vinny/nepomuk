@@ -30,6 +30,15 @@ test('taskFields: the task assignee wins, then the parent', () => {
   assert.strictEqual(taskFields({ title: 'a' }, {})['System.AssignedTo'], undefined);
 });
 
+test('taskFields: --area/--iteration override the parent; --unassigned leaves nobody, and contradicts an assignee', () => {
+  const f = taskFields({ title: 'a', area: 'Board\\Other', iteration: 'Board\\Sprint 122026' }, parent);
+  assert.strictEqual(f['System.AreaPath'], 'Board\\Other');
+  assert.strictEqual(f['System.IterationPath'], 'Board\\Sprint 122026');
+  assert.strictEqual(taskFields({ title: 'a', area: 'Board\\Other' }, parent)['System.IterationPath'], 'Board\\Sprint 112026');
+  assert.strictEqual('System.AssignedTo' in taskFields({ title: 'a', unassigned: true }, parent), false);
+  assert.throws(() => taskFields({ title: 'a', unassigned: true, assignee: 'x@example.com' }, parent), /contradict/);
+});
+
 test('taskFields: 0 hours is an estimate, not a missing one; negative is refused', () => {
   assert.strictEqual(taskFields({ title: 'a', hours: 0 }, {})['Microsoft.VSTS.Scheduling.OriginalEstimate'], 0);
   assert.strictEqual('Microsoft.VSTS.Scheduling.OriginalEstimate' in taskFields({ title: 'a' }, {}), false);

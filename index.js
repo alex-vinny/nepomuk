@@ -135,7 +135,7 @@ const KNOWN_FLAGS = new Set([
   'name', 'no-preflight', 'no-resolve', 'no-type', 'no-validate', 'no-wi', 'org', 'out', 'page', 'parent', 'pat',
   'pat-name', 'pat-valid-to', 'pat-warn-days', 'profile', 'project', 'raw', 'repo',
   'since', 'source', 'state', 'status', 'target', 'team', 'time-in-state', 'title',
-  'title-contains', 'top', 'type', 'wi', 'wiki', 'wiql', 'work-items', 'yes', 'plan',
+  'title-contains', 'top', 'type', 'unassigned', 'wi', 'wiki', 'wiql', 'work-items', 'yes', 'plan',
   'against', 'batch', 'verify', 'no-strict-flags',
   'strategy', 'delete-source-branch', 'transition-work-items', 'message-file', 'bypass', 'auto',
   'allow-same-level', 'to', 'content-type', 'mention',
@@ -3073,6 +3073,13 @@ async function explainCreateRejection({ config, org, project, type, error, field
 
 const flagValue = v => (v != null && v !== true ? v : undefined);
 
+/** --area, --iteration and --unassigned of `wi create-task(s)`; a path flag without a value exits. */
+function taskPlacementFlags(flags) {
+  for (const f of ['area', 'iteration']) if (flags[f] === true) die(`--${f} needs a value (the path).`);
+  if (flags.unassigned != null && flags.unassigned !== true) die('--unassigned takes no value.');
+  return { area: flagValue(flags.area), iteration: flagValue(flags.iteration), unassigned: flags.unassigned === true };
+}
+
 /** Pure: { id, type, project } of a parent work item already read with its fields. */
 function taskParent(id, parentWi, project) {
   const f = (parentWi && parentWi.fields) || {};
@@ -3105,6 +3112,9 @@ function printTaskPreview(parentId, list, project, extra = {}, notes = []) {
   }
   console.log(`  parent     : #${parentId}`);
   if (project) console.log(`  project    : ${project}`);
+  const [first] = list;
+  if (first && first.fields['System.AreaPath']) console.log(`  area       : ${first.fields['System.AreaPath']}`);
+  if (first && first.fields['System.IterationPath']) console.log(`  iteration  : ${first.fields['System.IterationPath']}`);
   for (const [k, v] of Object.entries(extra)) console.log(`  ${k.padEnd(11)}: ${String(v).replace(/\n/g, ' ')}${list.length > 1 ? '  (every task)' : ''}`);
   for (const n of notes) console.log(`  note       : ${n}`);
 }
@@ -3114,7 +3124,7 @@ function printTaskPreview(parentId, list, project, extra = {}, notes = []) {
  * is a write that no dry-run used to guard, and an agent that "just checked" created it.
  */
 async function cmdWiCreateTask(rawParentUrl, title, flags, config) {
-  if (!title) die('Missing task title. Usage: wi create-task <parent-url|id> "<title>" [--estimate <hours>] [--desc "<text>"] [--assignee <email>] [--activity <name>] [--yes]');
+  if (!title) die('Missing task title. Usage: wi create-task <parent-url|id> "<title>" [--estimate <hours>] [--desc "<text>"] [--assignee <email>|--unassigned] [--area "<path>"] [--iteration "<path>"] [--activity <name>] [--yes]');
   const parent = needWorkItemUrlOrId(rawParentUrl, config, flags);
 
   // Inherit Area/Iteration (and assignee, unless overridden) from the parent work item.
@@ -3126,6 +3136,7 @@ async function cmdWiCreateTask(rawParentUrl, title, flags, config) {
     fields = tasks.taskFields({
       title, hours: flagValue(flags.estimate), desc: flagValue(flags.desc),
       activity: flagValue(flags.activity), assignee: flagValue(flags.assignee),
+      ...taskPlacementFlags(flags),
     }, parentWi.fields || {});
   } catch (e) { die(e.message); }
   const extra = extraFieldsFromFlags(flags, fields);
@@ -3158,7 +3169,7 @@ async function cmdWiCreateTask(rawParentUrl, title, flags, config) {
  */
 async function cmdWiCreateTasks(rawParentUrl, flags, config) {
   const planFile = flagValue(flags.plan);
-  if (!planFile) die('Missing --plan. Usage: wi create-tasks <parent-url|id> --plan <file.json> [--assignee <email>] [--activity <name>] [--yes]');
+  if (!planFile) die('Missing --plan. Usage: wi create-tasks <parent-url|id> --plan <file.json> [--assignee <email>|--unassigned] [--area "<path>"] [--iteration "<path>"] [--activity <name>] [--yes]');
   const parent = needWorkItemUrlOrId(rawParentUrl, config, flags);
 
   let list;
@@ -3179,6 +3190,7 @@ async function cmdWiCreateTasks(rawParentUrl, flags, config) {
         ...t,
         activity: t.activity || flagValue(flags.activity),
         assignee: t.assignee || flagValue(flags.assignee),
+        ...taskPlacementFlags(flags),
       }, pf),
     }));
   } catch (e) { die(e.message); }
@@ -4473,8 +4485,8 @@ Usage:
                                  # --field (repeatable) sets any other field, picklist values checked; --body-field picks the field of --body-file
                                  # the preview runs Azure's rules with validateOnly (creates nothing) and names any required field missing
                                  # --parent on the same backlog level (Bug under a PBI…) is refused: --allow-same-level, --team <t>; same on create-task(s)
-  azure-connector wi create-task <parent-url> "<title>" [--estimate <hours>] [--desc "<text>"] [--assignee <email>] [--activity <name>] [--field <Ref>=<v>]... [--yes]   # previews unless --yes
-  azure-connector wi create-tasks <parent-url> --plan <file.json> [--assignee <email>] [--activity <name>] [--field <Ref>=<v>]... [--yes]   # every Task of the plan; previews unless --yes
+  azure-connector wi create-task <parent-url> "<title>" [--estimate <hours>] [--desc "<text>"] [--assignee <email>|--unassigned] [--area "<path>"] [--iteration "<path>"] [--activity <name>] [--field <Ref>=<v>]... [--yes]   # previews unless --yes
+  azure-connector wi create-tasks <parent-url> --plan <file.json> [--assignee <email>|--unassigned] [--area "<path>"] [--iteration "<path>"] [--activity <name>] [--field <Ref>=<v>]... [--yes]   # every Task of the plan; previews unless --yes
   azure-connector wi attachments <wi-url>
   azure-connector wi attach      <wi-url> <file> [--name <n>] [--comment "<text>"] [--allow-duplicate] [--yes] [--json]
                                    # upload a local file and link it; DRY RUN unless --yes. --name renames it on the item; a name already on the item is refused (Azure would keep both)

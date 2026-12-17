@@ -473,14 +473,17 @@ node index.js wi create --project Platform --type Bug --title "Report filter sho
 
 ```bash
 node index.js wi create-task <parent-url> "<title>" \
-  [--estimate <hours>] [--desc "<text>"] [--assignee <email>] [--activity <name>] [--field <Ref>=<value>]... [--yes]
+  [--estimate <hours>] [--desc "<text>"] [--assignee <email>|--unassigned] [--area "<path>"] [--iteration "<path>"] \
+  [--activity <name>] [--field <Ref>=<value>]... [--yes]
 ```
 
 **Previews unless `--yes`**, so an agent that only meant to check leaves no Task behind.
 
 Creates a `Task` linked as a child (`System.LinkTypes.Hierarchy-Reverse`) of the
 parent work item (PBI/Bug). The new Task **inherits the parent's Area Path,
-Iteration Path, and Assignee** unless `--assignee` overrides it.
+Iteration Path, and Assignee** unless `--area`, `--iteration` or `--assignee` overrides it;
+`--unassigned` creates it with nobody on it (refused together with `--assignee`). The preview
+shows the area and iteration the Task will get. `--field System.AreaPath=…` is refused: use the flag.
 The Task is created in the **parent's own project** (`System.TeamProject`), also for a bare
 id (`create-tasks` too). The configured default project would put the child in another project,
 or fail with an Activity "not in the list of supported values" from that project's process.
@@ -502,7 +505,7 @@ node index.js wi create-task https://dev.azure.com/contoso/MyBoard/_workitems/ed
 ## Create the Tasks of a plan
 
 ```bash
-node index.js wi create-tasks <parent-url|id> --plan <file.json> [--assignee <email>] [--activity <name>] [--field <Ref>=<value>]... [--yes]
+node index.js wi create-tasks <parent-url|id> --plan <file.json> [--assignee <email>|--unassigned] [--area "<path>"] [--iteration "<path>"] [--activity <name>] [--field <Ref>=<value>]... [--yes]
 ```
 
 Breaks a PBI into estimated Tasks from one file. The plan is a list of tasks, or an object
